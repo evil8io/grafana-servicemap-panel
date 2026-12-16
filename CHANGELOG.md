@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.1.0...v0.1.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* explain a slow service that does not send traces ([#12](https://github.com/evil8io/grafana-servicemap-panel/issues/12)) ([ee04d24](https://github.com/evil8io/grafana-servicemap-panel/commit/ee04d245a7c56f724467ab5a879b0909b2137c14))
+* ignore a higher share of errors that chance explains ([#13](https://github.com/evil8io/grafana-servicemap-panel/issues/13)) ([24650a5](https://github.com/evil8io/grafana-servicemap-panel/commit/24650a5d50079afaf8c4e96d4cc4fa06645ce5f9))
+
 ## 0.1.0 (2026-12-16)
 
 
