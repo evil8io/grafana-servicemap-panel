@@ -6,6 +6,7 @@ import { EdgeProps, Handle, NodeProps, Position, ViewportStore, useViewportStore
 import { errorLevel, Limits, slowLevel } from '../model/graph';
 import { CardData, EdgeData, Marks } from '../types';
 import { latencyText, shareText, shortRate, slowerText } from './format';
+import { Logo } from './Logo';
 import { EVENT_ICON, eventColor, planeColor, PROBLEM_ICON, problemColor, problemFill, problemText } from './theme';
 
 export const ICONS: Record<CardData['kind'], IconName> = {
@@ -36,6 +37,7 @@ export function MiddleText({ text }: { text: string }) {
 
 export interface CardProps extends Record<string, unknown> {
   card: CardData;
+  logo?: string;
   limits: Limits;
   dim: boolean;
   selected: boolean;
@@ -69,7 +71,7 @@ function Badges({ card, far }: { card: CardData; far: boolean }) {
 }
 
 export const Card = memo(function Card({ data }: NodeProps) {
-  const { card, limits, dim, selected, focused, found } = data as CardProps;
+  const { card, logo, limits, dim, selected, focused, found } = data as CardProps;
   const theme = useTheme2();
   const s = useStyles2(styles);
   const far = useViewportStore(isFar);
@@ -120,10 +122,13 @@ export const Card = memo(function Card({ data }: NodeProps) {
         </span>
       )}
       {!far && (
-        <Icon
-          name={focused ? 'crosshair' : ICONS[card.kind]}
-          style={{ color: focused ? theme.colors.primary.text : theme.colors.text.secondary }}
-        />
+        <span className={s.logo} style={{ color: focused ? theme.colors.primary.text : theme.colors.text.secondary }}>
+          <Logo
+            name={focused ? undefined : logo}
+            icon={focused ? 'crosshair' : ICONS[card.kind]}
+            size={logo && !focused ? 20 : 16}
+          />
+        </span>
       )}
       {far ? (
         <span className={s.far}>{card.title}</span>
@@ -187,6 +192,7 @@ export interface PlaneProps extends Record<string, unknown> {
   title: string;
   /** The outer group. Its own title can be outside of the visible part of the map. */
   parent?: string;
+  logo?: string;
   label: string;
   size: number;
   nested: boolean;
@@ -214,6 +220,7 @@ export const PlaneTitle = memo(function PlaneTitle({ data }: NodeProps) {
       aria-label={many ? `Close ${p.title}` : p.title}
     >
       {many && <Icon name="angle-down" size="sm" />}
+      {p.logo && <Logo name={p.logo} icon="layer-group" size={14} />}
       <span className={s.planeTitle}>
         {p.parent && <span className={s.count}>{p.parent} / </span>}
         {p.title}
@@ -385,6 +392,7 @@ const styles = (theme: GrafanaTheme2) => ({
   }),
   farIcons: css({ display: 'inline-flex', flexShrink: 0, gap: 4 }),
   handle: css({ opacity: 0, pointerEvents: 'none', minWidth: 0, minHeight: 0, width: 1, height: 1, border: 0 }),
+  logo: css({ display: 'inline-flex', flexShrink: 0 }),
   text: css({ flex: 1, minWidth: 0, lineHeight: 1.3 }),
   title: css({ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 500 }),
   new: css({

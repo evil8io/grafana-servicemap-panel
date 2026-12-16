@@ -118,6 +118,7 @@ Add these dimensions to your span metrics:
 - `service.namespace`, and the other attributes that you group by
 - `error.type`, `http.response.status_code`, and `rpc.grpc.status_code` for the most frequent errors
 - `service.version` for the errors by version
+- `db.system.name` and `server.address` for the logos of databases
 
 ## Versions, restarts, and alerts
 

@@ -24,6 +24,7 @@ export interface ServiceMapOptions {
   spanNamespace: string;
   groupBy: string[];
   direction: Direction;
+  logos: boolean;
   collapseAbove: number;
   compare: Compare;
   values: Values;

@@ -16,6 +16,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { LayoutEngine, layoutKey } from '../layout';
 import { Limits } from '../model/graph';
+import { Logos } from '../model/logos';
 import { matches } from '../model/scope';
 import { Direction, EdgeData, Layout, Selection, ServiceGraph, VisibleGraph } from '../types';
 import { Card, CardProps, Line, LineProps, Plane, PlaneProps, PlaneTitle } from './Elements';
@@ -51,6 +52,7 @@ interface Props {
   anchor?: string;
   /** The services in the focus. */
   focused: string[];
+  logos: Logos;
   /** The text about the number of services and the time of the values. */
   status: React.ReactNode;
   /** Removes the search, the filters, and the focus. It is undefined without them. */
@@ -77,6 +79,7 @@ export function MapView(props: Props) {
     fitKey,
     anchor,
     focused,
+    logos,
     status,
     onReset,
     search,
@@ -338,6 +341,7 @@ export function MapView(props: Props) {
           id,
           title: g.title,
           parent: g.parent ? placed.graph.groups.get(g.parent)?.title : undefined,
+          logo: logos.get(id),
           label: g.label,
           size: count,
           nested: !!g.groups.length,
@@ -358,6 +362,7 @@ export function MapView(props: Props) {
       .map((card): Node => {
         const data: CardProps = {
           card,
+          logo: logos.get(card.id),
           limits,
           focused: card.ids.some((x) => inFocus.has(x)),
           dim: hoveredCard ? !near.has(card.id) : !!wanted && !wanted.has(card.id),
@@ -367,7 +372,7 @@ export function MapView(props: Props) {
         return { ...common(card.id), type: 'card', data, zIndex: 10 };
       });
     return [...planes, ...cards];
-  }, [placed, hoveredCard, hits, searchOnly, selectedCard, focused, limits, onToggle]);
+  }, [placed, hoveredCard, hits, searchOnly, selectedCard, focused, logos, limits, onToggle]);
 
   const edges = useMemo<Edge[]>(() => {
     if (!placed) {

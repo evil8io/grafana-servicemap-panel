@@ -16,9 +16,10 @@ const MAX_PODS = 200;
 const regex = (list: string[]) =>
   JSON.stringify([...new Set(list)].map((x) => x.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|'));
 const jobMatcher = (jobs: string[]) => (jobs.length <= MAX_JOBS ? `, job=~${regex(jobs)}` : '');
+export const infoSelector = (jobs: Map<string, Service[]>) => `{${INFO}${jobMatcher([...jobs.keys()])}}`;
 
 /** The labels of the groups that exist in the metric, so that the same service in two clusters has two rows. */
-const groupLabels = (services: Map<string, Service[]>, names: Names) =>
+export const groupLabels = (services: Map<string, Service[]>, names: Names) =>
   Object.keys([...services.values()][0]?.[0].identities[0].labels ?? {})
     .filter((l) => names.has(l))
     .map((l) => label(names, l));
@@ -32,7 +33,7 @@ export async function loadVersions(
   if (!jobs.size) {
     return new Map();
   }
-  const selector = `{${INFO}${jobMatcher([...jobs.keys()])}}`;
+  const selector = infoSelector(jobs);
   const names = namesOf(await labelNames(source, range, selector));
   if (!names.has('service_version')) {
     return new Map();
@@ -45,7 +46,7 @@ export async function loadVersions(
 async function loadRestarts(source: Source, range: TimeRange, jobs: Map<string, Service[]>) {
   const none = new Map<string, ServiceEvent[]>();
   const seconds = Math.max(60, Math.round((range.to.valueOf() - range.from.valueOf()) / 1000));
-  const info = `{${INFO}${jobMatcher([...jobs.keys()])}}`;
+  const info = infoSelector(jobs);
   const [names, infoNames] = await Promise.all([
     labelNames(source, range, RESTARTS).then(namesOf),
     labelNames(source, range, info).then(namesOf),

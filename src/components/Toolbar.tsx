@@ -37,8 +37,8 @@ interface Props {
   /** The names in the metrics, by their normal form. */
   labels: Map<string, string>;
   focusName?: string;
-  /** The number of services near the focus that are not in the same traces. */
-  hidden: number;
+  /** The number of services near the focus that are not in the same traces. It is undefined without a search in the traces. */
+  hidden?: number;
   /** The number of services that match the search. */
   found: number;
   /** The button for the Grafana Assistant. */
@@ -201,18 +201,25 @@ export function Toolbar({
             value={focus.steps}
             onChange={(o) => onChange({ focus: { ...focus, steps: o.value } })}
           />
-          {(hidden > 0 || focus.mixed) && (
+          {(hidden !== undefined || focus.mixed) && (
             <Button
               size="sm"
               variant="secondary"
               fill="text"
-              tooltip="These services are close to the focus but never appear in the same traces"
+              disabled={!hidden && !focus.mixed}
+              tooltip={
+                focus.mixed
+                  ? 'Show only the services that appear in the same traces'
+                  : hidden
+                    ? 'These services are close to the focus but never appear in the same traces. Click to show them.'
+                    : 'All services appear in the same traces, so there is nothing to hide'
+              }
               onClick={() => {
                 const { mixed, ...rest } = focus;
                 onChange({ focus: mixed ? rest : { ...rest, mixed: true } });
               }}
             >
-              {focus.mixed ? 'Hide unrelated' : `${hidden} hidden`}
+              {focus.mixed ? 'Hide unrelated' : hidden ? `${hidden} unrelated hidden` : 'None unrelated'}
             </Button>
           )}
           <IconButton

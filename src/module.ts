@@ -86,6 +86,13 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
         ],
       },
     })
+    .addBooleanSwitch({
+      path: 'logos',
+      name: 'Logos',
+      description: 'Shows the language, the database, or the cloud provider',
+      category: map,
+      defaultValue: true,
+    })
     .addNumberInput({
       path: 'collapseAbove',
       name: 'Close groups above this number of services',
