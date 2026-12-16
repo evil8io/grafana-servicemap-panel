@@ -54,6 +54,40 @@ describe('findings', () => {
     ]);
   });
 
+  it('compares the callers of a database', () => {
+    const database = {
+      ...service(stats(10, 0, 4), { slower: 400, earlier: stats(10, 0, 0.01) }),
+      kind: 'database' as const,
+    };
+    const caller = (id: string, p95: number) => ({
+      ...stats(1, 0, p95),
+      source: id,
+      target: 'cart',
+      callerP95: null,
+      change: { isNew: false, errors: false, slower: 1, earlier: stats(1, 0, 0.01) },
+    });
+    const lines = (...calls: Array<ReturnType<typeof caller>>) => {
+      const services = new Map(calls.map((c) => [c.source, { id: c.source, name: c.source } as Service]));
+      return findings(database, { ...graph, calls, services }, { origin: { kind: 'latency' } }, limits, {}, text).slice(
+        0,
+        2
+      );
+    };
+    const first = 'cart does not send traces, so its callers measured these values.';
+    expect(lines(caller('a', 4), caller('b', 3))).toEqual([
+      first,
+      'All 2 callers see the problem, which points to cart.',
+    ]);
+    expect(lines(caller('a', 4), caller('b', 0.01))).toEqual([
+      first,
+      'Only a of 2 callers sees the problem, which points to it and not to cart.',
+    ]);
+    expect(lines(caller('a', 4))).toEqual([
+      first,
+      'The cause can be cart, the network, or the connection pool of a caller.',
+    ]);
+  });
+
   it('does not explain a healthy service', () => {
     expect(findings(service(stats(10, 0, 1), {}), graph, undefined, limits, {}, text)).toEqual([]);
   });

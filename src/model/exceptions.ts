@@ -7,6 +7,14 @@ export interface Exception {
   /** The last span with this exception. */
   traceId: string;
   time: number;
+  trace: TraceInfo;
+}
+
+/** The facts about a trace that a search for its logs needs. */
+export interface TraceInfo {
+  id: string;
+  time: number;
+  services: string[];
 }
 
 interface Attribute {
@@ -22,6 +30,15 @@ export interface TraceSearch {
     }>;
   }>;
 }
+
+export const infoOf = (
+  trace: NonNullable<TraceSearch['traces']>[number],
+  span: { startTimeUnixNano: string }
+): TraceInfo => ({
+  id: trace.traceID,
+  time: Number(span.startTimeUnixNano) / 1e6,
+  services: Object.keys(trace.serviceStats ?? {}),
+});
 
 /** Two messages that differ only in numbers and IDs are the same exception. */
 export const VARIABLE_TEXT = /[0-9a-f]{8,}|\d+/gi;
@@ -42,6 +59,7 @@ export function groupExceptions(result: TraceSearch): Exception[] {
           count: 1,
           traceId: trace.traceID,
           time: Number(span.startTimeUnixNano) / 1e6,
+          trace: infoOf(trace, span),
         };
         if (!exception.type && !exception.message) {
           return;

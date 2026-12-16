@@ -52,6 +52,7 @@ import { ExplainButton } from './ExplainButton';
 import { latencyText, rateText, shareText, slowerText, timeText } from './format';
 import { Graph } from './Graph';
 import { SlowOperations, TimeShares } from './SlowCalls';
+import { TraceLogs } from './TraceLogs';
 import { eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
 
 export const SIDE_WIDTH = 380;
@@ -340,15 +341,24 @@ function LogLink({
   );
 }
 
+/** A service without spans often does not have logs. The logs of its callers show how they see the problem. */
+function CallerLogs({ caller, logs, range }: { caller: Service; logs?: Source; range: TimeRange }) {
+  const found = useLogs(logs, range, caller);
+  return <LogLink logs={logs} range={range} found={found} title={`Logs of ${caller.name}`} />;
+}
+
+const MAX_CALLERS = 3;
+
 /** The exceptions in the spans of the latest traces. */
 function Exceptions({
   traces,
+  logs,
   range,
   timeZone,
   attributes,
   service,
   found: { value, error },
-}: Pick<Common, 'traces' | 'range' | 'timeZone' | 'attributes'> & {
+}: Pick<Common, 'traces' | 'logs' | 'range' | 'timeZone' | 'attributes'> & {
   service: Service;
   found: ReturnType<typeof useExceptions>;
 }) {
@@ -393,6 +403,7 @@ function Exceptions({
             >
               Open latest trace
             </LinkButton>
+            <TraceLogs logs={logs} trace={x.trace} />
           </div>
         </details>
       ))}
@@ -567,6 +578,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       {c.traces && slowUrl && limit !== undefined && (
         <SlowOperations
           found={slow}
+          logs={c.logs}
           limit={limit}
           traceUrl={(id) => tracesUrl(c.traces!, c.range, id)}
           allUrl={slowUrl}
@@ -642,6 +654,13 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         )}
         <ServiceTraceLinks service={service} {...c} slow={isSlow ? slowUrl : undefined} />
         <LogLink logs={c.logs} range={c.range} found={logs} title="Logs" />
+        {service.kind !== 'service' &&
+          [...callers]
+            .sort((a, b) => levelOf(b, c.limits) - levelOf(a, c.limits) || (b.rate ?? 0) - (a.rate ?? 0))
+            .map((x) => c.graph.services.get(x.source)!)
+            .filter((x) => x.kind === 'service')
+            .slice(0, MAX_CALLERS)
+            .map((x) => <CallerLogs key={x.id} caller={x} logs={c.logs} range={c.range} />)}
         <CustomLinks target="service" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
       </div>
       <Values
@@ -854,6 +873,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
       {c.traces && slowUrl && limit !== undefined && (
         <SlowOperations
           found={slow}
+          logs={c.logs}
           limit={limit}
           traceUrl={(id) => tracesUrl(c.traces!, c.range, id)}
           allUrl={slowUrl}

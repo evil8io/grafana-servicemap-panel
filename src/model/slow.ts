@@ -1,5 +1,5 @@
 import { Change, Stats } from '../types';
-import { TraceSearch, VARIABLE_TEXT } from './exceptions';
+import { infoOf, TraceInfo, TraceSearch, VARIABLE_TEXT } from './exceptions';
 import { Limits, slowLevel } from './graph';
 
 export interface SlowOperation {
@@ -14,6 +14,7 @@ export interface SlowOperation {
   max: number;
   /** The trace with the slowest call. */
   traceId: string;
+  trace: TraceInfo;
 }
 
 /** Above this number of seconds, a call counts as slow. Without an earlier period, the slowest 5 % of the calls count. */
@@ -50,6 +51,7 @@ export function groupSlow(result: TraceSearch): SlowOperation[] {
           median: 0,
           max: -1,
           traceId: '',
+          trace: { id: '', time: 0, services: [] },
           times: [],
         };
         groups.set(key, {
@@ -57,7 +59,7 @@ export function groupSlow(result: TraceSearch): SlowOperation[] {
           count: old.count + 1,
           failed: old.failed + (value('status') === 'error' ? 1 : 0),
           times: [...old.times, seconds],
-          ...(seconds > old.max ? { max: seconds, traceId: trace.traceID } : {}),
+          ...(seconds > old.max ? { max: seconds, traceId: trace.traceID, trace: infoOf(trace, span) } : {}),
         });
       })
   );

@@ -37,6 +37,20 @@ export interface Evidence {
   events?: ServiceEvent[];
 }
 
+/** The callers of a service without spans. Their number shows if the problem is in the service or in one of them. */
+function callersOf(service: Service, graph: ServiceGraph, limits: Limits) {
+  return graph.calls
+    .filter((c) => c.target === service.id && c.source !== service.id && c.change?.earlier && c.rate)
+    .map((c) => {
+      const before = c.change!.earlier!.p95;
+      return {
+        name: graph.services.get(c.source)!.name,
+        // Each caller can have only a few calls, so the number of calls does not count here.
+        affected: levelOf(c, limits) > 1 || (c.p95 !== null && !!before && c.p95 >= before * limits.slow),
+      };
+    });
+}
+
 const MINUTE = 60000;
 /** The values of the graphs are averages of some minutes, so a change is visible a bit later than its cause. */
 const after = (time: number, e: ServiceEvent) => time - e.time > -MINUTE && time - e.time < 10 * MINUTE;
@@ -69,7 +83,20 @@ export function findings(
     return ` since ${text.clock(time)}${event ? `, right after ${event} at ${text.clock(cause.time)}` : ''}`;
   };
   const lines: string[] = [];
-  if (marks?.origin) {
+  const callers = service.kind === 'service' ? [] : callersOf(service, graph, limits);
+  if (service.kind !== 'service' && (slow || failing)) {
+    lines.push(`${service.name} does not send traces, so its callers measured these values.`);
+    const bad = callers.filter((x) => x.affected).map((x) => x.name);
+    if (callers.length > 1 && bad.length === callers.length) {
+      lines.push(`All ${callers.length} callers see the problem, which points to ${service.name}.`);
+    } else if (callers.length > 1 && bad.length) {
+      lines.push(
+        `Only ${bad.join(' and ')} of ${callers.length} callers ${bad.length > 1 ? 'see' : 'sees'} the problem, which points to ${bad.length > 1 ? 'them' : 'it'} and not to ${service.name}.`
+      );
+    } else {
+      lines.push(`The cause can be ${service.name}, the network, or the connection pool of a caller.`);
+    }
+  } else if (marks?.origin) {
     const what = marks.origin.kind === 'errors' ? 'errors likely start' : 'slowdown likely starts';
     lines.push(`The ${what} here, not in a service it calls.`);
   }
