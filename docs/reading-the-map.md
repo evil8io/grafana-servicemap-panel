@@ -18,7 +18,7 @@ Logos show the programming language of a service, the type of a database, or the
 
 ## Now, average, and before
 
-Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over.
+Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over. In a time range of more than an hour, the average is from the last hour.
 
 By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
 

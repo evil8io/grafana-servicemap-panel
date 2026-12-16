@@ -57,7 +57,7 @@ async function loadRestarts(source: Source, range: TimeRange, jobs: Map<string, 
   // The metric store can contain the pods of many other systems, so the namespaces of the services limit the query.
   const namespace = label(infoNames, 'k8s_namespace_name');
   const found = await query(source, range, {
-    namespaces: `count by (${namespace}) (last_over_time(${info}[${seconds}s]))`,
+    namespaces: `count by (${namespace}) (last_over_time(${info}[${Math.min(seconds, 3600)}s]))`,
   });
   const namespaces = toRows(found.namespaces).flatMap((r) =>
     r.k8s_namespace_name ? [String(r.k8s_namespace_name)] : []

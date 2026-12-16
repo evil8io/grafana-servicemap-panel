@@ -4,6 +4,7 @@ import { lastValueFrom } from 'rxjs';
 import { Row } from '../model/graph';
 import { TraceSearch } from '../model/exceptions';
 import { inPath, normal } from '../model/names';
+import { cached } from './cache';
 
 export interface Source {
   uid: string;
@@ -15,7 +16,10 @@ export function findSource(name: string): Source | undefined {
   return settings && { uid: settings.uid, type: settings.type };
 }
 
-async function resource(source: Source, path: string, range: TimeRange, match: string): Promise<string[]> {
+const resource = (source: Source, path: string, range: TimeRange, match: string): Promise<string[]> =>
+  cached(['resource', source.uid, path, match], range, () => loadResource(source, path, range, match));
+
+async function loadResource(source: Source, path: string, range: TimeRange, match: string): Promise<string[]> {
   const params = new URLSearchParams({
     'match[]': match,
     start: String(Math.floor(range.from.valueOf() / 1000)),
@@ -117,7 +121,9 @@ export function searchTraces(
     limit: String(limit),
     spss: String(spans),
   });
-  return getJson(`/api/datasources/proxy/uid/${source.uid}/api/search?${params}`);
+  return cached(['search', source.uid, q, limit, spans], range, () =>
+    getJson(`/api/datasources/proxy/uid/${source.uid}/api/search?${params}`)
+  );
 }
 
 export async function logLabelNames(source: Source, range: TimeRange): Promise<string[]> {
