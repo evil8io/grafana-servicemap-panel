@@ -1,13 +1,19 @@
-import { ServiceMapOptions, View } from '../types';
+import { GroupState, ServiceMapOptions, View } from '../types';
 import { normal } from './names';
+
+const NO_GROUPS: GroupState = { open: [], closed: [] };
 
 export const defaultView = (o: ServiceMapOptions): View => ({
   groupBy: (o.groupBy ?? []).filter(Boolean).map(normal),
   direction: o.direction,
-  compare: o.compare,
+  compare: o.compare ?? 'previous',
+  values: o.values ?? 'recent',
+  mode: 'map',
   filters: [],
   search: '',
+  searchOnly: false,
   onlyErrors: false,
+  groups: NO_GROUPS,
 });
 
 /** Only the values that differ from the panel options are in the URL. */
@@ -19,6 +25,8 @@ export function toParam(view: View, defaults: View): string | null {
 }
 
 const isText = (x: unknown): x is string => typeof x === 'string';
+const isPaths = (x: unknown): x is string[][] =>
+  Array.isArray(x) && x.every((path) => Array.isArray(path) && path.every(isText));
 
 /** A URL is input from outside, so each value needs a check. */
 export function fromParam(param: unknown, defaults: View): View {
@@ -38,7 +46,7 @@ export function fromParam(param: unknown, defaults: View): View {
   if (raw.direction === 'LR' || raw.direction === 'TB') {
     view.direction = raw.direction;
   }
-  if (['off', 'previous', '1h', '1d', '7d'].includes(raw.compare)) {
+  if (['off', 'previous', '1h', '1d', '7d', 'version'].includes(raw.compare)) {
     view.compare = raw.compare;
   }
   if (Array.isArray(raw.filters)) {
@@ -49,12 +57,25 @@ export function fromParam(param: unknown, defaults: View): View {
   if (isText(raw.search)) {
     view.search = raw.search;
   }
+  if (raw.values === 'recent' || raw.values === 'average') {
+    view.values = raw.values;
+  }
+  view.mode = raw.mode === 'list' ? 'list' : 'map';
+  view.searchOnly = raw.searchOnly === true;
   view.onlyErrors = raw.onlyErrors === true;
+  if (raw.groups && typeof raw.groups === 'object') {
+    view.groups = {
+      ...(typeof raw.groups.all === 'boolean' ? { all: raw.groups.all } : {}),
+      open: isPaths(raw.groups.open) ? raw.groups.open : [],
+      closed: isPaths(raw.groups.closed) ? raw.groups.closed : [],
+    };
+  }
   if (isText(raw.focus?.id)) {
     const steps = Number(raw.focus.steps);
     view.focus = {
       id: raw.focus.id,
       steps: Number.isInteger(steps) && steps >= 0 && steps <= 5 ? steps : 1,
+      ...(['callers', 'callees'].includes(raw.focus.direction) ? { direction: raw.focus.direction } : {}),
       ...(raw.focus.namespace === true ? { namespace: true } : {}),
       ...(raw.focus.mixed === true ? { mixed: true } : {}),
     };

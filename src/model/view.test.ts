@@ -13,11 +13,12 @@ describe('URL', () => {
     const view = {
       ...defaults,
       onlyErrors: true,
-      focus: { id: 'x', steps: 2 },
+      focus: { id: 'x', steps: 2, direction: 'callers' as const },
+      groups: { all: true, open: [], closed: [['eu', 'shop']] },
       filters: [{ label: 'service', operator: '=' as const, value: 'a' }],
     };
     const param = toParam(view, defaults)!;
-    expect(Object.keys(JSON.parse(param)).sort()).toEqual(['filters', 'focus', 'onlyErrors']);
+    expect(Object.keys(JSON.parse(param)).sort()).toEqual(['filters', 'focus', 'groups', 'onlyErrors']);
     expect(fromParam(param, defaults)).toEqual(view);
   });
 
@@ -30,7 +31,8 @@ describe('URL', () => {
       direction: 'XX',
       compare: 5,
       filters: [{ label: 'a b', operator: '+', value: '' }],
-      focus: { id: 'x', steps: -1 },
+      focus: { id: 'x', steps: -1, direction: 5 },
+      groups: { open: 'x', closed: [[5]] },
     };
     expect(fromParam(JSON.stringify(bad), defaults)).toEqual({ ...defaults, focus: { id: 'x', steps: 1 } });
   });

@@ -1,8 +1,30 @@
-import { buildServiceGraph, buildVisibleGraph, compareGraphs, NO_TABLES, Row, Tables } from './graph';
-import { askAboutService, deepestProblems } from './explain';
-import { focusOn, inNamespace, inTraces, matches, onlyErrors } from './scope';
+import {
+  buildServiceGraph,
+  buildVisibleGraph,
+  compareGraphs,
+  groupStates,
+  levelOf,
+  NO_TABLES,
+  problemOrigins,
+  Row,
+  Tables,
+  toggleGroup,
+  withRecent,
+} from './graph';
+import { askAboutMap, askAboutService } from './explain';
+import {
+  contextOf,
+  focusOn,
+  foldClients,
+  inNamespace,
+  inTraces,
+  matches,
+  onlyProblems,
+  onlySearch,
+  searchNames,
+} from './scope';
 
-const limits = { warning: 1, critical: 5 };
+const limits = { warning: 1, critical: 5, slow: 1.5, verySlow: 3 };
 const row = (client: string, server: string, value: number, more: Row = {}): Row => {
   const side = (name: string, x: string) => {
     const [ns, service] = x.includes('/') ? x.split('/') : ['', x];
@@ -140,14 +162,80 @@ describe('compareGraphs', () => {
     const latency = (value: number) => [row('shop/web', 'shop/cart', value)];
     const now = build(total, { failed: [row('shop/web', 'shop/cart', 1)], serverP95: latency(0.5) });
     const earlier = build([total[0]], { failed: [row('shop/web', 'shop/cart', 0.1)], serverP95: latency(0.1) });
-    const [cart, added] = compareGraphs(now, earlier).calls;
-    expect(cart.change).toMatchObject({ isNew: false, errors: true, latency: true });
-    expect(added.change).toMatchObject({ isNew: true, errors: false, latency: false });
+    const [cart, added] = compareGraphs(now, earlier, 60).calls;
+    expect(cart.change).toMatchObject({ isNew: false, errors: true, slower: 5 });
+    expect(added.change).toMatchObject({ isNew: true, errors: false, slower: 1 });
   });
 
   it('does not mark anything without earlier data', () => {
     const now = build([row('shop/web', 'shop/cart', 10)]);
-    expect(compareGraphs(now, build([])).calls[0].change).toBeUndefined();
+    expect(compareGraphs(now, build([]), 60).calls[0].change).toBeUndefined();
+  });
+
+  it('counts normal errors one level less than new errors', () => {
+    const total = [row('shop/web', 'shop/cart', 10), row('shop/web', 'shop/pay', 10)];
+    const failed = (cart: number, pay: number) => ({
+      failed: [row('shop/web', 'shop/cart', cart), row('shop/web', 'shop/pay', pay)],
+    });
+    const graph = compareGraphs(build(total, failed(0.8, 0.8)), build(total, failed(0.01, 0.8)), 60);
+    expect(graph.calls.map((c) => levelOf(c, limits))).toEqual([3, 2]);
+    expect([...problemOrigins(graph, limits).keys()]).toEqual([named(graph, 'cart').id]);
+  });
+
+  it('ignores a difference that a few calls cause', () => {
+    const call = (value: number) => [row('shop/web', 'shop/cart', value)];
+    const now = build(call(0.05), { failed: call(0.02), serverP95: call(2) });
+    const change = compareGraphs(now, build(call(0.05), { serverP95: call(0.1) }), 60).calls[0].change;
+    expect(change).toMatchObject({ errors: false, slower: 1 });
+  });
+
+  it('shows the last minutes and keeps the average', () => {
+    const total = [row('shop/web', 'shop/cart', 10), row('shop/web', 'shop/old', 1)];
+    const recent = build([row('shop/web', 'shop/cart', 4)], { failed: [row('shop/web', 'shop/cart', 2)] });
+    const graph = withRecent(build(total), recent);
+    expect(named(graph, 'cart')).toMatchObject({ rate: 4, failed: 2, average: { rate: 10, failed: 0 } });
+    expect(named(graph, 'old')).toMatchObject({ rate: 0, average: { rate: 1 } });
+    expect(named(graph, 'web')).toMatchObject({ rate: null, out: 4 });
+  });
+});
+
+describe('problemOrigins', () => {
+  const origins = (calls: Array<[string, string]>) => {
+    const total = calls.map(([a, b]) => row(`a/${a}`, `a/${b}`, 10));
+    const graph = build(total, {
+      failed: calls.map(([a, b], i) => row(`a/${a}`, `a/${b}`, 2 + i)),
+    });
+    return [...problemOrigins(graph, limits).keys()].map((id) => graph.services.get(id)!.name);
+  };
+
+  it('finds the deepest service with a problem', () => {
+    expect(
+      origins([
+        ['web', 'api'],
+        ['api', 'db'],
+        ['web', 'mail'],
+      ])
+    ).toEqual(expect.arrayContaining(['db', 'mail']));
+  });
+
+  it('takes one service of a loop', () => {
+    expect(
+      origins([
+        ['web', 'price'],
+        ['stock', 'price'],
+        ['price', 'stock'],
+      ])
+    ).toEqual(['price']);
+  });
+
+  it('finds a slow database below slow services', () => {
+    const total = [row('a/web', 'a/api', 10), row('a/api', 'users', 10, { connection_type: 'database' })];
+    const at = (x: number, y: number) => ({
+      serverP95: [{ ...total[0], value: x }],
+      clientP95: [{ ...total[1], value: y }],
+    });
+    const graph = compareGraphs(build(total, at(3, 2.9)), build(total, at(0.1, 0.01)), 300);
+    expect([...problemOrigins(graph, limits)]).toEqual([[named(graph, 'users').id, 'latency']]);
   });
 });
 
@@ -168,6 +256,7 @@ describe('buildVisibleGraph', () => {
     ]);
     expect(visible.edges).toHaveLength(1);
     expect(visible.edges[0]).toMatchObject({ rate: 9, level: 3 });
+    expect([...visible.cards.values()][1].slow).toBe(0);
     expect(visible.edges[0].calls).toHaveLength(3);
   });
 
@@ -183,6 +272,16 @@ describe('buildVisibleGraph', () => {
     const catalog = [...graph.groups.values()].find((g) => g.title === 'catalog')!;
     const visible = buildVisibleGraph(graph, new Map([[catalog.id, true]]), 3, limits);
     expect([...visible.cards.values()].map((c) => c.title)).toEqual(['shop', 'search', 'items']);
+  });
+
+  it('stores the open groups by their titles', () => {
+    const graph = build(total);
+    const catalog = [...graph.groups.values()].find((g) => g.title === 'catalog')!;
+    const open = toggleGroup(graph, { open: [], closed: [['eu', 'shop']] }, catalog.id, true);
+    expect(open).toEqual({ open: [['eu', 'catalog']], closed: [['eu', 'shop']] });
+    expect(groupStates(graph, open).get(catalog.id)).toBe(true);
+    expect(toggleGroup(graph, open, catalog.id, false).open).toEqual([]);
+    expect([...groupStates(graph, { all: false, open: [], closed: [] }).values()]).toEqual([true, false, false]);
   });
 });
 
@@ -240,7 +339,9 @@ describe('scope', () => {
     const total = [row('a/web', 'a/api', 10), row('a/api', 'a/db-proxy', 10), row('a/api', 'a/cache', 10)];
     const failed = [row('a/web', 'a/api', 2), row('a/api', 'a/db-proxy', 3)];
     const shop = build(total, { failed });
-    expect(deepestProblems(shop, limits).map((s) => s.name)).toEqual(['db-proxy']);
+    expect(askAboutMap(shop, limits, [], { from: 0, to: 60000 }).data).toMatchObject({
+      servicesWhereProblemsStart: [{ name: 'a/db-proxy', problem: 'errors', errorPercent: 30 }],
+    });
     const { data } = askAboutService(shop, named(shop, 'api'), { from: 0, to: 60000 });
     expect(data).toMatchObject({
       service: { name: 'api', errorPercent: 20 },
@@ -250,7 +351,41 @@ describe('scope', () => {
     });
   });
 
-  it('keeps only the relations with errors', () => {
-    expect(names(onlyErrors(graph, limits))).toEqual(['four', 'three']);
+  it('keeps only the relations with problems', () => {
+    expect(names(onlyProblems(graph, limits))).toEqual(['four', 'three']);
+  });
+
+  it('follows one direction', () => {
+    const three = [named(graph, 'three').id];
+    expect(names(focusOn(graph, three, 1, 'callers'))).toEqual(['other', 'three', 'two']);
+    expect(names(focusOn(graph, three, 1, 'callees'))).toEqual(['four', 'three']);
+  });
+
+  it('keeps the matches of the search and their neighbours', () => {
+    const only = onlySearch(graph, 'four');
+    expect(names(only)).toEqual(['four', 'three']);
+    expect(contextOf(only, [], 'four')).toEqual([named(graph, 'three').id]);
+    expect(searchNames(graph, named(graph, 'four'))).toEqual(['four', 'eu', 'a']);
+  });
+
+  it('knows which services match a filter', () => {
+    const filter = (label: string, operator: '=' | '=~' | '!=', value: string) =>
+      contextOf(graph, [{ label, operator, value }], '').length;
+    expect(filter('service', '=', 'one')).toBe(4);
+    expect(filter('service', '=~', 'o.*')).toBe(3);
+    expect(filter('service', '!=', 'one')).toBe(0);
+    expect(filter('team', '=', 'x')).toBe(0);
+  });
+
+  it('replaces the lines of a client with many calls by marks', () => {
+    const virtual = { connection_type: 'virtual_node' };
+    const many = build(['a', 'b', 'c', 'd', 'e', 'f'].map((x) => row('user', `a/${x}`, 2, virtual)));
+    const user = named(many, 'user').id;
+    const folded = foldClients(many, []);
+    expect(folded).toMatchObject({ removed: 1 });
+    expect(folded.graph.services.size).toBe(6);
+    expect([...folded.entry.values()]).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(foldClients(many, [user]).removed).toBe(0);
+    expect(foldClients(graph, []).graph).toBe(graph);
   });
 });

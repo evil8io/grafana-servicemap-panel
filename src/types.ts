@@ -1,7 +1,12 @@
+import type { ServiceEvent } from './model/events';
+
 export type Direction = 'TB' | 'LR';
 export type Histograms = 'auto' | 'native' | 'classic';
 export type SpanSource = 'auto' | 'none' | 'tempo' | 'otel' | 'otelDots';
-export type Compare = 'off' | 'previous' | '1h' | '1d' | '7d';
+export type Compare = 'off' | 'previous' | '1h' | '1d' | '7d' | 'version';
+/** "recent" shows the last minutes of the time range, "average" shows the complete time range. */
+export type Values = 'recent' | 'average';
+export type FocusDirection = 'both' | 'callers' | 'callees';
 
 export interface LinkOption {
   title: string;
@@ -21,9 +26,12 @@ export interface ServiceMapOptions {
   direction: Direction;
   collapseAbove: number;
   compare: Compare;
+  values: Values;
   ignoreLongerThan: number;
   warningErrors: number;
   criticalErrors: number;
+  warningLatency: number;
+  criticalLatency: number;
   peerAttributes: string[];
   firstLabels: string[];
   links: LinkOption[];
@@ -42,15 +50,26 @@ export interface View {
   groupBy: string[];
   direction: Direction;
   compare: Compare;
+  values: Values;
+  mode: 'map' | 'list';
   filters: Filter[];
   search: string;
+  /** The map shows only the services that match the search, with their direct callers and callees. */
+  searchOnly: boolean;
   onlyErrors: boolean;
+  groups: GroupState;
   /**
    * With "namespace", the focus is on all services in the namespace of the service. With "mixed", the focus also contains
    * services that are never in the same trace.
    */
-  focus?: { id: string; steps: number; namespace?: boolean; mixed?: boolean };
+  focus?: { id: string; steps: number; direction?: FocusDirection; namespace?: boolean; mixed?: boolean };
   selected?: Selection;
+}
+/** The groups that the user opened or closed, by the titles from the outer group to the inner group. */
+export interface GroupState {
+  all?: boolean;
+  open: string[][];
+  closed: string[][];
 }
 export type Selection = { service: string } | { source: string; target: string };
 
@@ -69,8 +88,10 @@ export interface Stats {
 
 export interface Change {
   isNew: boolean;
+  /** The share of errors is clearly higher than in the earlier period. */
   errors: boolean;
-  latency: boolean;
+  /** The latency divided by the earlier latency. It is 1 without a clear difference. */
+  slower: number;
   earlier?: Stats;
 }
 
@@ -89,12 +110,34 @@ export interface Service extends Stats {
   path: string[];
   identities: Identity[];
   change?: Change;
+  /** The complete time range, when the other values are from the last minutes. */
+  average?: Stats;
 }
 
 export interface Call extends Stats {
   source: string;
   target: string;
+  /** The latency that the caller measures. */
+  callerP95: number | null;
   change?: Change;
+  average?: Stats;
+}
+
+export type ProblemKind = 'errors' | 'latency';
+export interface FiringAlert {
+  name: string;
+  severity: string;
+}
+/** The facts about a service that are not in the service graph metrics. */
+export interface Marks {
+  /** The problem starts in this service: it has the problem and its callees do not. */
+  origin?: ProblemKind;
+  events?: ServiceEvent[];
+  alerts?: FiringAlert[];
+  /** The calls of clients without spans, when the map does not show these clients as a card. */
+  entry?: number;
+  /** The service does not match the filters. It calls a service that matches, or a service that matches calls it. */
+  context?: boolean;
 }
 
 export interface Group {
@@ -122,9 +165,12 @@ export interface CardData extends Stats {
   out: number;
   size: number;
   failing: number;
+  slow: number;
   level: number;
   words: string;
   change?: Change;
+  average?: Stats;
+  marks: Marks;
   /** The services in the card. */
   ids: string[];
   /** The names of the services and their groups, for the search. */
@@ -138,6 +184,7 @@ export interface EdgeData extends Stats {
   calls: Call[];
   level: number;
   change?: Change;
+  average?: Stats;
 }
 
 export interface VisibleGraph {

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { TimeRange } from '@grafana/data';
-import { compareGraphs, buildServiceGraph, NO_TABLES, Tables } from '../model/graph';
+import { buildServiceGraph, compareGraphs, NO_TABLES, Tables, withRecent } from '../model/graph';
+import { byJob } from '../model/marks';
 import { Names, namesOf } from '../model/names';
 import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
 import { candidates, metricSelector } from '../model/spanMetrics';
 import { Compare, ServiceGraph, ServiceMapOptions, View } from '../types';
+import { loadVersions } from './useMarks';
 import { errorText, labelNames, labelValues, query, Source, toRows } from './api';
 
 export interface Metadata {
@@ -105,7 +107,30 @@ async function loadTables(
   };
 }
 
-const offsetOf = (compare: Compare, seconds: number) => (compare === 'previous' ? `${seconds}s` : compare);
+/** The length of the last part of the time range with "recent" values. A short time range does not have such a part. */
+const RECENT_SECONDS = 300;
+export const recentSeconds = (range: TimeRange) =>
+  rangeSeconds(range) >= 2 * RECENT_SECONDS ? RECENT_SECONDS : undefined;
+
+export const COMPARE_TEXT: Record<Exclude<Compare, 'off'>, string> = {
+  previous: 'the previous period',
+  '1h': '1 hour earlier',
+  '1d': '1 day earlier',
+  '7d': '1 week earlier',
+  version: 'the time before the last new version',
+};
+
+const offsetOf = (compare: Exclude<Compare, 'off' | 'version'>, seconds: number) =>
+  compare === 'previous' ? `${seconds}s` : compare;
+
+/** The last new version of the service in the focus, or of all services. */
+async function lastVersion(source: Source, range: TimeRange, graph: ServiceGraph, focus?: string) {
+  const versions = await loadVersions(source, range, byJob(graph));
+  const list = [...versions]
+    .filter(([id]) => focus === undefined || id === focus)
+    .flatMap(([id, events]) => events.map((e) => ({ ...e, service: graph.services.get(id)!.name })));
+  return list.sort((a, b) => b.time - a.time)[0];
+}
 
 export interface ServiceMapData {
   graph?: ServiceGraph;
@@ -115,6 +140,8 @@ export interface ServiceMapData {
   loading: boolean;
   error: string;
   notices: string[];
+  /** The earlier period in words, for example "the previous period". */
+  comparedWith: string;
 }
 
 export function useServiceMap(
@@ -130,13 +157,17 @@ export function useServiceMap(
     scope: '',
     error: '',
     notices: [],
+    comparedWith: '',
   });
-  const { groupBy, filters, compare } = view;
+  const { groupBy, filters, compare, values } = view;
+  const focus = compare === 'version' ? view.focus?.id : undefined;
   const key = JSON.stringify([
     source,
     groupBy,
     filters,
     compare,
+    values,
+    focus,
     filter,
     options.histograms,
     options.ignoreLongerThan,
@@ -157,29 +188,40 @@ export function useServiceMap(
       const seconds = rangeSeconds(range);
       const matchers = selectors(loaded.names, filters, filter);
       const metadata: Metadata = { ...loaded, filter: matchers };
-      const now = loadTables(source, range, groupBy, matchers, { range: `${seconds}s` }, metadata);
-      const earlier =
-        compare === 'off'
-          ? undefined
-          : loadTables(
-              source,
-              range,
-              groupBy,
-              matchers,
-              { range: `${seconds}s`, offset: offsetOf(compare, seconds) },
-              metadata
-            ).catch(() => undefined);
-      const [a, b] = await Promise.all([now, earlier]);
-      const graph = buildServiceGraph(a.tables, groupBy);
-      const before = b && buildServiceGraph(b.tables, groupBy);
-      const missing = compare !== 'off' && !before?.calls.length && graph.calls.length > 0;
+      const load = (window: Window) => loadTables(source, range, groupBy, matchers, window, metadata);
+      const before = (offset: string) => load({ range: `${seconds}s`, offset }).catch(() => undefined);
+      const last = values === 'recent' ? recentSeconds(range) : undefined;
+      const [a, recent, earlier] = await Promise.all([
+        load({ range: `${seconds}s` }),
+        last ? load({ range: `${last}s` }).catch(() => undefined) : undefined,
+        compare === 'off' || compare === 'version' ? undefined : before(offsetOf(compare, seconds)),
+      ]);
+      const average = buildServiceGraph(a.tables, groupBy);
+      const graph = recent ? withRecent(average, buildServiceGraph(recent.tables, groupBy)) : average;
+      let b = earlier;
+      let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
+      let noVersion = false;
+      if (compare === 'version') {
+        const version = await lastVersion(source, range, graph, focus).catch(() => undefined);
+        // One minute of distance, because the calls at the time of the change belong to both versions.
+        b = version && (await before(`${Math.ceil((range.to.valueOf() - version.time) / 1000) + 60}s`));
+        noVersion = !version;
+        comparedWith = version ? `the time before ${version.text.toLowerCase()} of ${version.service}` : '';
+      }
+      const old = b && buildServiceGraph(b.tables, groupBy);
+      const missing = compare !== 'off' && !noVersion && !old?.calls.length && graph.calls.length > 0;
       return {
-        graph: before ? compareGraphs(graph, before) : graph,
+        graph: old ? compareGraphs(graph, old, recent && last ? last : seconds) : graph,
         metadata,
         scope: JSON.stringify([groupBy, filters]),
+        comparedWith: old?.calls.length ? comparedWith : '',
         notices: [
           a.notice,
-          missing ? 'The earlier period does not contain calls, so the map does not show changes.' : '',
+          noVersion ? 'The time range does not contain a new version, so the map does not show changes.' : '',
+          // Without an explicit selection, a new installation does not have earlier data and does not need a message.
+          missing && compare !== options.compare
+            ? 'The earlier period does not contain calls, so the map does not show changes.'
+            : '',
         ].filter(Boolean),
       };
     };

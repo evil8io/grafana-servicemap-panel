@@ -1,6 +1,7 @@
 import React from 'react';
 import { PanelPlugin, StandardEditorProps } from '@grafana/data';
 import { DataSourcePicker } from '@grafana/runtime';
+import { GroupByEditor } from './components/GroupByEditor';
 import { LinksEditor } from './components/LinksEditor';
 import { ServiceMapPanel } from './components/ServiceMapPanel';
 import { ServiceMapOptions } from './types';
@@ -34,7 +35,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     })
     .addTextInput({
       path: 'filter',
-      name: 'Filter',
+      name: 'Query filter',
       description: 'Label matchers for all queries, for example client_deployment_environment="prod"',
       category: metrics,
       defaultValue: '',
@@ -63,12 +64,14 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       defaultValue: '',
       showIf: (o) => o.spanSource !== 'none',
     })
-    .addStringArray({
+    .addCustomEditor({
+      id: 'groupBy',
       path: 'groupBy',
       name: 'Group by',
-      description: 'Labels without client_ or server_, from the outer group to the inner group',
+      description: 'The labels of the groups, from the outer group to the inner group',
       category: map,
       defaultValue: ['service_namespace'],
+      editor: GroupByEditor,
     })
     .addRadio({
       path: 'direction',
@@ -84,8 +87,8 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     })
     .addNumberInput({
       path: 'collapseAbove',
-      name: 'Close groups above',
-      description: 'Number of services',
+      name: 'Maximum services with open groups',
+      description: 'A map with more services starts with closed groups.',
       category: map,
       defaultValue: 25,
       settings: { min: 0, integer: true },
@@ -93,9 +96,9 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addSelect({
       path: 'compare',
       name: 'Compare with',
-      description: 'Marks new relations, more errors, and higher latency. It doubles the number of queries.',
-      category: map,
-      defaultValue: 'off',
+      description: 'The map marks services with more errors or a higher latency than in this period.',
+      category: values,
+      defaultValue: 'previous',
       settings: {
         options: [
           { value: 'off', label: 'No comparison' },
@@ -103,8 +106,40 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
           { value: '1h', label: '1 hour earlier' },
           { value: '1d', label: '1 day earlier' },
           { value: '7d', label: '1 week earlier' },
+          { value: 'version', label: 'Before the last new version' },
         ],
       },
+    })
+    .addRadio({
+      path: 'values',
+      name: 'Values',
+      description: 'The last minutes show the current state. The average of the time range is in the details.',
+      category: values,
+      defaultValue: 'recent',
+      settings: {
+        options: [
+          { value: 'recent', label: 'Last 5 minutes' },
+          { value: 'average', label: 'Average of the time range' },
+        ],
+      },
+    })
+    .addNumberInput({
+      path: 'warningLatency',
+      name: 'Latency, orange from',
+      description: 'Times the latency of the earlier period',
+      category: values,
+      defaultValue: 1.5,
+      settings: { min: 1 },
+      showIf: (o) => o.compare !== 'off',
+    })
+    .addNumberInput({
+      path: 'criticalLatency',
+      name: 'Latency, red from',
+      description: 'Times the latency of the earlier period',
+      category: values,
+      defaultValue: 3,
+      settings: { min: 1 },
+      showIf: (o) => o.compare !== 'off',
     })
     .addRadio({
       path: 'histograms',

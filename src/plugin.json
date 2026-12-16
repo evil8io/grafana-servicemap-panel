@@ -14,8 +14,15 @@
       "small": "img/logo.svg",
       "large": "img/logo.svg"
     },
-    "links": [],
-    "screenshots": [],
+    "links": [
+      { "name": "Documentation", "url": "https://github.com/evil8io/grafana-servicemap-panel/blob/main/docs/setup.md" },
+      { "name": "Source code", "url": "https://github.com/evil8io/grafana-servicemap-panel" },
+      { "name": "License", "url": "https://github.com/evil8io/grafana-servicemap-panel/blob/main/LICENSE" }
+    ],
+    "screenshots": [
+      { "name": "The map during an incident", "path": "img/screenshot-map.png" },
+      { "name": "The list", "path": "img/screenshot-list.png" }
+    ],
     "version": "%VERSION%",
     "updated": "%TODAY%"
   },

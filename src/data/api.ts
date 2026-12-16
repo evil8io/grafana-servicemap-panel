@@ -39,7 +39,9 @@ export async function query<K extends string>(
   source: Source,
   range: TimeRange,
   exprs: Record<K, string>,
-  graph?: { points: number }
+  graph?: { points: number },
+  /** The fields of the query that only the type of the data source has. */
+  more: Record<string, unknown> = {}
 ): Promise<Record<K, DataFrame[]>> {
   const names = Object.keys(exprs) as K[];
   const seconds = (range.to.valueOf() - range.from.valueOf()) / 1000;
@@ -60,6 +62,7 @@ export async function query<K extends string>(
           datasource: source,
           intervalMs: graph ? Math.max(1000, Math.ceil((seconds * 1000) / graph.points)) : 15000,
           maxDataPoints: graph?.points ?? 1000,
+          ...more,
         })),
       },
     })
@@ -123,6 +126,16 @@ export async function logLabelNames(source: Source, range: TimeRange): Promise<s
     end: `${range.to.valueOf()}000000`,
   });
   return (await getJson(`/api/datasources/uid/${source.uid}/resources/labels?${params}`))?.data ?? [];
+}
+
+/** True when Loki has logs with these labels in the time range. */
+export async function hasLogs(source: Source, range: TimeRange, selector: string): Promise<boolean> {
+  const params = new URLSearchParams({
+    'match[]': selector,
+    start: `${range.from.valueOf()}000000`,
+    end: `${range.to.valueOf()}000000`,
+  });
+  return ((await getJson(`/api/datasources/uid/${source.uid}/resources/series?${params}`))?.data ?? []).length > 0;
 }
 
 export const hasApp = (id: string): Promise<boolean> =>

@@ -6,14 +6,27 @@ import { Alert, LoadingBar, useStyles2 } from '@grafana/ui';
 import { ReactFlowProvider } from '@xyflow/react';
 import { findSource } from '../data/api';
 import { useSameTraces } from '../data/useDetails';
-import { useServiceMap } from '../data/useServiceMap';
-import { buildVisibleGraph } from '../model/graph';
+import { useMarks } from '../data/useMarks';
+import { recentSeconds, useServiceMap } from '../data/useServiceMap';
+import { buildVisibleGraph, groupStates, problemOrigins, toggleGroup } from '../model/graph';
 import { askAboutMap } from '../model/explain';
 import { matcherValue } from '../model/promql';
-import { focusOn, inNamespace, inTraces, onlyErrors } from '../model/scope';
+import {
+  contextOf,
+  focusOn,
+  foldClients,
+  inNamespace,
+  inTraces,
+  marksOf,
+  matches,
+  onlyProblems,
+  onlySearch,
+  searchNames,
+} from '../model/scope';
 import { defaultView, fromParam, toParam } from '../model/urlState';
 import { EdgeData, ServiceMapOptions, View } from '../types';
 import { ExplainButton } from './ExplainButton';
+import { ListView } from './ListView';
 import { MapHandle, MapView } from './MapView';
 import { SIDE_WIDTH, SidePanel } from './SidePanel';
 import { Toolbar } from './Toolbar';
@@ -21,7 +34,7 @@ import { useHeight } from './useHeight';
 
 const NO_LABELS = new Map<string, string>();
 const MIN_MAP_WIDTH = 320;
-const COMPACT_WIDTH = 640;
+const COMPACT_WIDTH = 820;
 const COMPACT_HEIGHT = 360;
 
 export function ServiceMapPanel(props: PanelProps<ServiceMapOptions>) {
@@ -49,7 +62,7 @@ function useView(id: number, options: ServiceMapOptions): [View, (patch: Partial
       const current = fromParam(locationService.getSearch().get(name), defaults);
       const next = toParam({ ...current, ...patch }, defaults);
       setParam(next);
-      const replace = 'search' in patch || 'selected' in patch;
+      const replace = 'search' in patch || 'selected' in patch || 'groups' in patch;
       locationService.partial({ [name]: next }, replace && !('focus' in patch));
     },
     [name, defaults]
@@ -66,14 +79,12 @@ function ServiceMap({
   height,
   eventBus,
   replaceVariables,
+  onChangeTimeRange,
 }: PanelProps<ServiceMapOptions>) {
   const s = useStyles2(styles);
   const [view, setView] = useView(id, options);
   const [refresh, setRefresh] = useState(0);
-  const [toggled, setToggled] = useState<{ state: Map<string, boolean>; anchor?: string; count: number }>({
-    state: new Map(),
-    count: 0,
-  });
+  const [toggled, setToggled] = useState<{ anchor?: string; count: number }>({ count: 0 });
   const [layoutError, setLayoutError] = useState('');
   const [top, topHeight] = useHeight();
   const map = useRef<MapHandle>(null);
@@ -90,7 +101,7 @@ function ServiceMap({
   const logName = replaceVariables(options.logDataSource ?? '');
   const logs = useMemo(() => findSource(logName), [logName]);
   const filter = replaceVariables(options.filter ?? '', undefined, matcherValue);
-  const { graph, metadata, scope, loading, error, notices } = useServiceMap(
+  const { graph, metadata, scope, loading, error, notices, comparedWith } = useServiceMap(
     source,
     options,
     view,
@@ -100,9 +111,15 @@ function ServiceMap({
   );
 
   const limits = useMemo(
-    () => ({ warning: options.warningErrors, critical: options.criticalErrors }),
-    [options.warningErrors, options.criticalErrors]
+    () => ({
+      warning: options.warningErrors,
+      critical: options.criticalErrors,
+      slow: options.warningLatency ?? 1.5,
+      verySlow: options.criticalLatency ?? 3,
+    }),
+    [options.warningErrors, options.criticalErrors, options.warningLatency, options.criticalLatency]
   );
+  const { events, alerts } = useMarks(source, timeRange, graph);
   const { focus, selected } = view;
   const focusId = focus?.id;
   const steps = focus?.steps;
@@ -117,17 +134,58 @@ function ServiceMap({
     !!focus?.namespace,
     center
   );
-  const scoped = useMemo(() => {
-    const ids = graph && center && focusNamespace ? inNamespace(graph, center) : focusId === undefined ? [] : [focusId];
-    const related = graph && names && focusId !== undefined ? inTraces(graph, ids, names) : graph;
-    const focused = related && focusId !== undefined ? focusOn(related, ids, searching ? 1 : (steps ?? 1)) : graph;
-    return focused && view.onlyErrors ? onlyErrors(focused, limits) : focused;
-  }, [graph, center, focusId, focusNamespace, steps, searching, names, view.onlyErrors, limits]);
-  const visible = useMemo(
-    () => scoped && buildVisibleGraph(scoped, toggled.state, options.collapseAbove, limits),
-    [scoped, toggled.state, options.collapseAbove, limits]
+  const focusDirection = focus?.direction;
+  const focused = useMemo(
+    () => (graph && center && focusNamespace ? inNamespace(graph, center) : focusId === undefined ? [] : [focusId]),
+    [graph, center, focusId, focusNamespace]
   );
-  const fitKey = JSON.stringify([scope, view.direction, focus, searching, view.onlyErrors, toggled.count]);
+  const near = useMemo(() => {
+    if (!graph || focusId === undefined) {
+      return { graph, hidden: 0 };
+    }
+    const distance = searching ? 1 : (steps ?? 1);
+    const all = focusOn(graph, focused, distance, focusDirection);
+    const related = names ? focusOn(inTraces(graph, focused, names), focused, distance, focusDirection) : all;
+    return { graph: related, hidden: all.services.size - related.services.size };
+  }, [graph, focused, focusId, steps, focusDirection, searching, names]);
+  // The search narrows the map only with "Only matches". A change of the text then also changes the map.
+  const only = view.searchOnly ? view.search : '';
+  const selectedClient = selected && ('service' in selected ? selected.service : selected.source);
+  const { scoped, entry, removed, context } = useMemo(() => {
+    if (!near.graph) {
+      return { scoped: undefined, entry: new Map<string, number>(), removed: 0, context: [] };
+    }
+    const found = only.trim() ? onlySearch(near.graph, only) : near.graph;
+    const failing = view.onlyErrors ? onlyProblems(found, limits) : found;
+    const folded = foldClients(
+      failing,
+      [...focused, selectedClient].filter((x) => x !== undefined)
+    );
+    return {
+      scoped: folded.graph,
+      entry: folded.entry,
+      removed: folded.removed,
+      context: focusId === undefined ? contextOf(folded.graph, view.filters, only) : [],
+    };
+  }, [near, only, view.onlyErrors, view.filters, limits, focused, focusId, selectedClient]);
+  // A filter can hide the service where the problem starts, so the search for it uses all services.
+  const origins = useMemo(() => (graph ? problemOrigins(graph, limits) : new Map()), [graph, limits]);
+  const marks = useMemo(
+    () => (scoped ? marksOf(scoped, { origins, events, alerts, entry, context }) : new Map()),
+    [scoped, origins, events, alerts, entry, context]
+  );
+  const visible = useMemo(
+    () => scoped && buildVisibleGraph(scoped, groupStates(scoped, view.groups), options.collapseAbove, limits, marks),
+    [scoped, view.groups, options.collapseAbove, limits, marks]
+  );
+  const found = useMemo(
+    () =>
+      scoped && view.search.trim()
+        ? [...scoped.services.values()].filter((x) => matches(searchNames(scoped, x), view.search)).length
+        : 0,
+    [scoped, view.search]
+  );
+  const fitKey = JSON.stringify([scope, view.direction, focus, searching, view.onlyErrors, only, toggled.count]);
 
   const groupSelected =
     !!graph &&
@@ -136,27 +194,32 @@ function ServiceMap({
     ![selected.source, selected.target].every((x) => graph.services.has(x));
   const toggle = useCallback(
     (group: string, open: boolean) => {
-      setToggled((old) => ({ state: new Map(old.state).set(group, open), anchor: group, count: old.count + 1 }));
-      if (groupSelected) {
-        // The line between two groups does not exist after one of them opens.
-        setView({ selected: undefined });
+      setToggled((old) => ({ anchor: group, count: old.count + 1 }));
+      if (graph) {
+        setView({
+          groups: toggleGroup(graph, view.groups, group, open),
+          // The line between two groups does not exist after one of them opens.
+          ...(groupSelected ? { selected: undefined } : {}),
+        });
       }
     },
-    [groupSelected, setView]
+    [graph, view.groups, groupSelected, setView]
   );
-  const toggleAll = (open: boolean) =>
-    scoped &&
-    setToggled((old) => ({
-      state: new Map([...scoped.groups.values()].map((g) => [g.id, open || g.groups.length > 0])),
-      count: old.count + 1,
-    }));
+  const toggleAll = (open: boolean) => {
+    setToggled((old) => ({ count: old.count + 1 }));
+    setView({ groups: { all: open, open: [], closed: [] } });
+  };
   const change = (patch: Partial<View>) => {
     if (patch.groupBy) {
-      setToggled((old) => ({ state: new Map(), count: old.count + 1 }));
+      setToggled((old) => ({ count: old.count + 1 }));
     }
     // The identity of a service contains its groups, so it does not exist after a change of the groups.
-    setView(patch.groupBy ? { ...patch, focus: undefined, selected: undefined } : patch);
+    setView(
+      patch.groupBy ? { ...patch, focus: undefined, selected: undefined, groups: { open: [], closed: [] } } : patch
+    );
   };
+  const narrowed = view.filters.length > 0 || view.onlyErrors || !!focus || !!only.trim();
+  const reset = () => setView({ filters: [], onlyErrors: false, focus: undefined, search: '', searchOnly: false });
 
   const service = graph && selected && 'service' in selected ? graph.services.get(selected.service) : undefined;
   const edge = useMemo<EdgeData | undefined>(() => {
@@ -174,6 +237,18 @@ function ServiceMap({
   const sideWidth = Math.min(SIDE_WIDTH, width);
   const side = details && !over ? sideWidth : 0;
   const compact = width < COMPACT_WIDTH || height < COMPACT_HEIGHT;
+  const count = scoped?.services.size ?? 0;
+  const total = (graph?.services.size ?? 0) - removed;
+  const status = [
+    count === total ? `${total} services` : `${count} of ${total} services`,
+    view.values === 'recent' && recentSeconds(timeRange) ? 'last 5 minutes' : 'average of the time range',
+    comparedWith ? `compared with ${comparedWith}` : '',
+    view.filters.length ? 'only the calls that match the filter' : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const select = useCallback((next: View['selected']) => setView({ selected: next }), [setView]);
+  const selectService = useCallback((service: string) => select({ service }), [select]);
 
   return (
     <div
@@ -195,7 +270,8 @@ function ServiceMap({
           view={view}
           labels={metadata?.labels ?? NO_LABELS}
           focusName={focusNamespace ? center?.namespace : center?.name}
-          canTrace={!!traces}
+          hidden={searching ? 0 : near.hidden}
+          found={found}
           explain={
             scoped &&
             options.assistant !== 'off' && (
@@ -207,7 +283,9 @@ function ServiceMap({
                     scoped,
                     limits,
                     view.filters.map((f) => `${f.label}${f.operator}${f.value}`),
-                    { from: timeRange.from.valueOf(), to: timeRange.to.valueOf() }
+                    { from: timeRange.from.valueOf(), to: timeRange.to.valueOf() },
+                    marks,
+                    comparedWith
                   )
                 }
               />
@@ -236,7 +314,18 @@ function ServiceMap({
             <LoadingBar width={width - side} />
           </div>
         )}
-        {scoped && visible && width - side > 0 && (
+        {scoped && view.mode === 'list' && width - side > 0 && (
+          <ListView
+            graph={scoped}
+            marks={marks}
+            limits={limits}
+            selected={service?.id}
+            width={width - side}
+            height={mapHeight}
+            onSelect={selectService}
+          />
+        )}
+        {scoped && visible && view.mode === 'map' && width - side > 0 && (
           <MapView
             id={`servicemap-${id}`}
             graph={scoped}
@@ -244,14 +333,18 @@ function ServiceMap({
             direction={view.direction}
             fitKey={fitKey}
             anchor={toggled.anchor}
+            focused={focused}
+            status={status}
+            onReset={narrowed ? reset : undefined}
             search={view.search}
+            searchOnly={view.searchOnly}
             selected={selected}
             limits={limits}
             width={width - side}
             height={mapHeight}
             handle={map}
             onToggle={toggle}
-            onSelect={(next) => setView({ selected: next })}
+            onSelect={select}
             onError={setLayoutError}
           />
         )}
@@ -271,7 +364,9 @@ function ServiceMap({
             options={options}
             limits={limits}
             replaceVariables={replaceVariables}
-            onSelect={(next) => setView({ selected: next })}
+            marks={marks}
+            onChangeTimeRange={onChangeTimeRange}
+            onSelect={select}
             onFocus={(target, namespace) =>
               setView({ focus: { id: target, steps: steps ?? 1, ...(namespace ? { namespace } : {}) }, search: '' })
             }

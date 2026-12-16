@@ -1,10 +1,10 @@
 import React from 'react';
 import { css } from '@emotion/css';
-import { GrafanaTheme2 } from '@grafana/data';
+import { dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
 import { useStyles2, useTheme2 } from '@grafana/ui';
-import { Limits, severity } from '../model/graph';
-import { CardData, EdgeData, VisibleGraph } from '../types';
-import { latencyText, rateText, shareText } from './format';
+import { errorLevel, Limits, slowLevel } from '../model/graph';
+import { CardData, EdgeData, Stats, VisibleGraph } from '../types';
+import { latencyText, rateText, shareText, slowerText } from './format';
 import { KIND_TEXT } from './SidePanel';
 import { problemText } from './theme';
 
@@ -14,7 +14,7 @@ export interface Hover {
   x: number;
   y: number;
 }
-type LineOfTip = [name: string, value: string, before?: string, level?: number];
+type LineOfTip = { name: string; value: string; average?: string; before?: string; level?: number };
 
 export function Tip({
   hover,
@@ -44,14 +44,17 @@ export function Tip({
   const sub = [
     card?.kind === 'group' ? `Click to open the group` : card ? (KIND_TEXT[card.kind as 'host'] ?? card.subtitle) : '',
     change?.isNew ? 'New since the earlier period' : '',
+    (change?.slower ?? 1) > 1 ? `${slowerText(change)} the earlier latency` : '',
+    ...(card ? markTexts(card) : []),
   ].filter(Boolean);
-  const before = lines.some((l) => l[2]);
+  const before = lines.some((l) => l.before);
+  const average = lines.some((l) => l.average);
   return (
     <div
       className={s.tip}
       style={{
-        left: Math.max(0, Math.min(hover.x + 16, width - 290)),
-        top: Math.max(0, Math.min(hover.y + 16, height - 76 - 20 * lines.length)),
+        left: Math.max(0, Math.min(hover.x + 16, width - 340)),
+        top: Math.max(0, Math.min(hover.y + 16, height - 76 - 20 * (lines.length + sub.length))),
       }}
     >
       <div className={s.title}>{title}</div>
@@ -62,18 +65,20 @@ export function Tip({
       ))}
       <table className={s.table}>
         <tbody>
-          {before && (
-            <tr>
+          {(before || average) && (
+            <tr className={s.sub}>
               <td />
-              <td>Now</td>
-              <td>Before</td>
+              <td>{average ? 'Last 5 min' : 'Now'}</td>
+              {average && <td>Average</td>}
+              {before && <td>Before</td>}
             </tr>
           )}
-          {lines.map(([name, value, old, level]) => (
-            <tr key={name}>
-              <td>{name}</td>
-              <td style={{ color: problemText(theme, level ?? 0) }}>{value}</td>
-              {before && <td>{old}</td>}
+          {lines.map((l) => (
+            <tr key={l.name}>
+              <td>{l.name}</td>
+              <td style={{ color: problemText(theme, l.level ?? 0) }}>{l.value}</td>
+              {average && <td>{l.average}</td>}
+              {before && <td>{l.before}</td>}
             </tr>
           ))}
         </tbody>
@@ -82,35 +87,59 @@ export function Tip({
   );
 }
 
+function markTexts({ marks, kind }: CardData): string[] {
+  const events = marks.events ?? [];
+  return [
+    marks.origin
+      ? `The ${marks.origin === 'errors' ? 'errors' : 'high latency'} probably start ${kind === 'group' ? 'in this group' : 'here'}`
+      : '',
+    marks.entry ? `${rateText(marks.entry)} from clients without spans` : '',
+    ...events
+      .slice(-3)
+      .map((e) => (e.kind === 'version' ? `${e.text} since ${dateTimeFormat(e.time, { format: 'HH:mm' })}` : e.text)),
+    events.length > 3 ? `${events.length - 3} more events` : '',
+    ...(marks.alerts ?? []).slice(0, 3).map((a) => `Alert: ${a.name}`),
+    marks.context ? 'Does not match the filters. Its values count only the calls on the map.' : '',
+  ];
+}
+
+type Compared = Stats & Pick<CardData, 'change' | 'average'>;
+const row = (name: string, s: Compared, text: (s: Stats) => string, level?: number): LineOfTip => ({
+  name,
+  value: text(s),
+  average: s.average && text(s.average),
+  before: s.change?.earlier && text(s.change.earlier),
+  level,
+});
+
 function cardLines(c: CardData, limits: Limits): LineOfTip[] {
-  const old = c.change?.earlier;
   if (c.kind === 'group') {
     return [
-      [c.words[0].toUpperCase() + c.words.slice(1), String(c.size)],
-      ['With errors', String(c.failing), undefined, c.level],
-      ['Incoming', rateText(c.rate)],
-      ['Outgoing', rateText(c.out)],
+      { name: c.words[0].toUpperCase() + c.words.slice(1), value: String(c.size) },
+      { name: 'With errors', value: String(c.failing), level: c.failing ? c.level : 0 },
+      { name: 'Slower', value: String(c.slow), level: c.slow ? c.level : 0 },
+      { name: 'Incoming', value: rateText(c.rate) },
+      { name: 'Outgoing', value: rateText(c.out) },
     ];
   }
-  const incoming: LineOfTip[] =
+  const incoming =
     c.rate === null
       ? []
       : [
-          ['Incoming', rateText(c.rate), old && rateText(old.rate)],
-          ['p95 latency', latencyText(c), old && latencyText(old)],
-          ['Errors', shareText(c), old && shareText(old), severity(c, limits)],
+          row('Incoming', c, (s) => rateText(s.rate)),
+          row('p95 latency', c, latencyText, slowLevel(c, limits)),
+          row('Errors', c, shareText, errorLevel(c, limits)),
         ];
-  return [...incoming, ['Outgoing', rateText(c.out)]];
+  return [...incoming, { name: 'Outgoing', value: rateText(c.out) }];
 }
 
 function edgeLines(e: EdgeData, limits: Limits): LineOfTip[] {
-  const old = e.change?.earlier;
-  const lines: LineOfTip[] = [
-    ['Throughput', rateText(e.rate), old && rateText(old.rate)],
-    [e.calls.length > 1 ? 'Highest p95' : 'p95 latency', latencyText(e), old && latencyText(old)],
-    ['Errors', shareText(e), old && shareText(old), severity(e, limits)],
+  const lines = [
+    row('Throughput', e, (s) => rateText(s.rate)),
+    row(e.calls.length > 1 ? 'Highest p95' : 'p95 latency', e, latencyText, slowLevel(e, limits)),
+    row('Errors', e, shareText, errorLevel(e, limits)),
   ];
-  return e.calls.length > 1 ? [...lines, ['Relations', String(e.calls.length)]] : lines;
+  return e.calls.length > 1 ? [...lines, { name: 'Relations', value: String(e.calls.length) }] : lines;
 }
 
 const styles = (theme: GrafanaTheme2) => ({
@@ -132,6 +161,6 @@ const styles = (theme: GrafanaTheme2) => ({
     marginTop: 6,
     fontVariantNumeric: 'tabular-nums',
     'td:first-of-type': { color: theme.colors.text.secondary, paddingRight: 16, textAlign: 'left' },
-    td: { textAlign: 'right', paddingLeft: 12 },
+    td: { textAlign: 'right', paddingLeft: 12, whiteSpace: 'nowrap' },
   }),
 });

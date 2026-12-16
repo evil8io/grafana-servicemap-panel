@@ -1,0 +1,148 @@
+# Requirements and setup
+
+## Requirements
+
+| You need                                                                 | For                                                   |
+| ------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Grafana 13.2 or later                                                    | The panel                                             |
+| Prometheus, Mimir, or Grafana Cloud Metrics                              | [Service graph metrics](#service-graph-metrics)       |
+| Optional: Tempo or Grafana Cloud Traces                                  | Links to traces, exceptions, and a more precise focus |
+| Optional: Loki or Grafana Cloud Logs                                     | Links to logs and the number of error logs            |
+| Optional: [span metrics](#span-metrics)                                  | The most frequent errors, and the errors by version   |
+| Optional: [target and Kubernetes metrics](#versions-restarts-and-alerts) | New versions, restarts, and labels of a service       |
+
+To ignore very long calls in native histograms, you need Prometheus 3.11 or later, or a recent Mimir. On an older version, set "Ignore calls longer than" to 0.
+
+## Set up the panel
+
+1. Add a panel and select the visualization "Service map".
+2. Select the Prometheus data source with the service graph metrics.
+3. Select the labels for "Group by", from the outer group to the inner group. For example `k8s_cluster_name`, then `service_namespace`.
+4. Under "Details", select your Tempo and Loki data sources.
+
+## Service graph metrics
+
+The panel reads these metrics:
+
+| Metric                                        | Used for                                |
+| --------------------------------------------- | --------------------------------------- |
+| `traces_service_graph_request_total`          | Throughput                              |
+| `traces_service_graph_request_failed_total`   | Errors                                  |
+| `traces_service_graph_request_server_seconds` | Latency                                 |
+| `traces_service_graph_request_client_seconds` | Latency of databases and external hosts |
+
+Native and classic histograms both work. Labels and metrics can have underscores (`service_namespace`) or dots (`service.namespace`).
+
+To group services, the metrics need each label twice: once for the caller (`client_`) and once for the callee (`server_`). Without these labels, the map works but has no groups.
+
+### Tempo
+
+Add the attributes that you want to group by to `dimensions`, and turn on the prefix:
+
+```yaml
+metrics_generator:
+  processor:
+    service_graphs:
+      enable_client_server_prefix: true
+      dimensions:
+        - service.namespace
+        - k8s.cluster.name
+        - deployment.environment.name
+      peer_attributes:
+        - peer.service
+        - db.namespace
+        - db.system.name
+        - server.address
+overrides:
+  defaults:
+    metrics_generator:
+      processors: [service-graphs]
+```
+
+Add the peer attributes to the panel option "Peer attributes" too. The panel uses them to find the traces of databases and external hosts.
+
+### Grafana Cloud
+
+Turn on the metrics generation with service graph metrics for your traces. Grafana Support can add dimensions if you want to group by more labels.
+
+### OpenTelemetry Collector or Grafana Alloy
+
+Use the `servicegraph` connector:
+
+```yaml
+connectors:
+  servicegraph:
+    dimensions: [service.namespace, k8s.cluster.name]
+    virtual_node_peer_attributes: [peer.service, db.namespace, db.system.name, server.address]
+    metrics_flush_interval: 15s
+```
+
+## Span metrics
+
+The panel finds span metrics automatically. You can also select the source:
+
+| Source                         | Metric                            |
+| ------------------------------ | --------------------------------- |
+| Tempo or Grafana Cloud         | `traces_spanmetrics_calls_total`  |
+| OpenTelemetry                  | `traces_span_metrics_calls_total` |
+| OpenTelemetry, names with dots | `traces.span.metrics.calls`       |
+
+Set "Span metrics namespace" if your metrics have another prefix.
+
+Add these dimensions to your span metrics:
+
+- `service.namespace`, and the other attributes that you group by
+- `error.type`, `http.response.status_code`, and `rpc.grpc.status_code` for the most frequent errors
+- `service.version` for the errors by version
+
+## Versions, restarts, and alerts
+
+| Metric                                             | Used for                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------ |
+| `target_info` or `traces_target_info`              | New versions (`service.version`) and the labels of a service |
+| `kube_pod_container_status_restarts_total`         | Container restarts                                           |
+| `kube_pod_container_status_last_terminated_reason` | Out-of-memory restarts                                       |
+| `ALERTS`                                           | Firing alerts                                                |
+
+The restart metrics come from kube-state-metrics. To find the pods of a service, `target_info` needs `k8s.pod.name` and `k8s.namespace.name`.
+
+Prometheus and Mimir write `ALERTS` for their own alert rules. An alert belongs to a service if one of these labels has the name of the service:
+
+- `service_name`, `service`, or `server`
+- `job`, as `namespace/name`
+
+If the alert also has `service_namespace` or a label that you group by, that label has to match too.
+
+## Traces
+
+- Exceptions come from the span events in Tempo. The side panel groups the exceptions of the latest 100 traces by type and message.
+- A service opens in Traces Drilldown. A relation opens in Explore, because Traces Drilldown cannot search by caller and callee.
+- Links search only in the group of the service, if the traces have the same attributes as the metrics.
+
+## Logs
+
+- Loki needs the label `service_name`. The link is visible only if the service has logs in the time range.
+- The number of error logs uses the detected level of Loki.
+
+## Links to your own tools
+
+Add links to the side panel with the option "Links". Use these variables in the title or the URL:
+
+- Service: `${job}`, `${service}`, `${service_namespace}`, and `${labels.<name>}` for each label in the side panel
+- Relation: `${client_job}`, `${client}`, `${client_namespace}`, `${server_job}`, `${server}`, `${server_namespace}`
+
+`${job}` is `namespace/name`, or only the name if the service has no namespace.
+
+Example: `/d/my-dashboard?var-job=${job:percentencode}&from=${__from}&to=${__to}`
+
+## Grafana Assistant
+
+If your Grafana has the [Grafana Assistant](https://grafana.com/docs/grafana-cloud/platform/grafana-assistant/), the toolbar and the side panel have a button with a sparkle. It opens the Assistant with a question, the facts on your screen, and your data sources. Nothing is sent before you send the question.
+
+The facts can contain exception messages and stack traces. Select "Without exceptions" or "Off" in the option "Explain with AI" if you do not want that. A self-managed Grafana needs a connection to a Grafana Cloud stack for the Assistant.
+
+## Large systems
+
+- A map with more services than "Maximum services with open groups" starts with closed groups.
+- Use "Query filter" to read only a part of the metrics, for example `client_deployment_environment_name="prod"`.
+- The comparison and the values of the last 5 minutes each add queries. Set "Compare with" to "No comparison" and "Values" to "Average of the time range" to reduce the load on your metrics backend.

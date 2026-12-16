@@ -34,28 +34,15 @@
         "histograms": "auto",
         "spanSource": "auto",
         "spanNamespace": "",
-        "groupBy": [
-          "k8s_cluster_name",
-          "service_namespace"
-        ],
+        "groupBy": ["k8s_cluster_name", "service_namespace"],
         "direction": "LR",
         "collapseAbove": 25,
-        "compare": "off",
+        "compare": "previous",
         "ignoreLongerThan": 60,
         "warningErrors": 1,
         "criticalErrors": 5,
-        "peerAttributes": [
-          "peer.service",
-          "db.name",
-          "db.namespace",
-          "db.system",
-          "db.system.name",
-          "server.address"
-        ],
-        "firstLabels": [
-          "team_name",
-          "cost_center"
-        ],
+        "peerAttributes": ["peer.service", "db.name", "db.namespace", "db.system", "db.system.name", "server.address"],
+        "firstLabels": ["team_name", "cost_center"],
         "links": [],
         "logDataSource": "loki"
       }

@@ -1,7 +1,7 @@
 import ELK, { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
 import { Box, Direction, Layout, ServiceGraph, VisibleGraph } from './types';
 
-export const CARD = { w: 196, h: 48 };
+export const CARD = { w: 212, h: 48 };
 const worker = new URL('elkjs/lib/elk-worker.min.js', import.meta.url).toString();
 const OPTIONS = {
   'elk.algorithm': 'layered',
@@ -11,7 +11,7 @@ const OPTIONS = {
   'elk.json.edgeCoords': 'ROOT',
   'elk.layered.nodePlacement.strategy': 'LINEAR_SEGMENTS',
   'elk.layered.considerModelOrder.strategy': 'PREFER_NODES',
-  'elk.spacing.nodeNode': '18',
+  'elk.spacing.nodeNode': '20',
   'elk.spacing.edgeNode': '12',
   'elk.spacing.edgeEdge': '7',
   'elk.layered.spacing.nodeNodeBetweenLayers': '26',
@@ -73,7 +73,7 @@ async function layout(
       .map((g) => ({
         id: g.id,
         title: g.title,
-        layoutOptions: { 'elk.padding': '[top=32,left=12,bottom=12,right=12]' },
+        layoutOptions: { 'elk.padding': '[top=40,left=12,bottom=12,right=12]' },
         children: children(g.id),
       }));
     return [...cards, ...planes].sort((a, b) => a.title.localeCompare(b.title));

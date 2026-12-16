@@ -18,6 +18,7 @@ connectors:
         max_size: 160
     dimensions:
       - name: service.namespace
+      - name: service.version
       - name: error.type
       - name: http.request.method
       - name: http.route

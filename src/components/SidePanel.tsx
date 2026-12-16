@@ -1,11 +1,20 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { css, cx } from '@emotion/css';
-import { dateTimeFormat, GrafanaTheme2, InterpolateFunction, ScopedVars, textUtil, TimeRange } from '@grafana/data';
+import {
+  AbsoluteTimeRange,
+  dateTimeFormat,
+  GrafanaTheme2,
+  InterpolateFunction,
+  ScopedVars,
+  textUtil,
+  TimeRange,
+} from '@grafana/data';
 import { config } from '@grafana/runtime';
 import { Button, Icon, IconButton, LinkButton, ScrollContainer, useStyles2, useTheme2 } from '@grafana/ui';
 import { Source } from '../data/api';
 import {
   graphQueries,
+  Label,
   serviceSelectors,
   useAttributes,
   useApp,
@@ -17,7 +26,7 @@ import {
   useLogs,
 } from '../data/useDetails';
 import { Metadata } from '../data/useServiceMap';
-import { Limits, severity } from '../model/graph';
+import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
 import { ServiceEvent } from '../model/events';
 import { askAboutRelation, askAboutService, Facts } from '../model/explain';
 import { normal } from '../model/names';
@@ -30,13 +39,13 @@ import {
   serviceExceptions,
   serviceQuery,
 } from '../model/traceql';
-import { exploreUrl, jobOf, logLabels, logql, logsDrilldownUrl, TRACES_APP, tracesDrilldownUrl } from '../model/links';
-import { Call, EdgeData, Selection, Service, ServiceGraph, ServiceMapOptions, Stats } from '../types';
+import { exploreUrl, jobOf, logql, logsDrilldownUrl, TRACES_APP, tracesDrilldownUrl } from '../model/links';
+import { Call, Change, EdgeData, Marks, Selection, Service, ServiceGraph, ServiceMapOptions, Stats } from '../types';
 import { ICONS } from './Elements';
 import { ExplainButton } from './ExplainButton';
-import { latencyText, rateText, shareText } from './format';
+import { latencyText, rateText, shareText, slowerText, timeText } from './format';
 import { Graph } from './Graph';
-import { eventColor, problemText } from './theme';
+import { eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
 
 export const SIDE_WIDTH = 380;
 export const KIND_TEXT: Partial<Record<Service['kind'], string>> = {
@@ -58,7 +67,9 @@ interface Common {
   timeZone: string;
   options: ServiceMapOptions;
   limits: Limits;
+  marks: Map<string, Marks>;
   replaceVariables: InterpolateFunction;
+  onChangeTimeRange: (range: AbsoluteTimeRange) => void;
   onSelect: (selection: Selection | undefined) => void;
   onFocus: (id: string, namespace: boolean) => void;
 }
@@ -113,29 +124,88 @@ function Header({
   );
 }
 
-function Values({ stats, limits }: { stats: Stats & { change?: Service['change'] }; limits: Limits }) {
+/** The groups and the namespace of the service, for example "prod-eu / shop". */
+const placeOf = (graph: ServiceGraph, service: Service) => {
+  const titles = service.path
+    .map((id) => graph.groups.get(id)!)
+    .filter((g) => g.label)
+    .map((g) => g.title);
+  return [...titles, ...(service.namespace && !titles.includes(service.namespace) ? [service.namespace] : [])].join(
+    ' / '
+  );
+};
+
+function Values({
+  stats,
+  limits,
+  callerP95,
+}: {
+  stats: Stats & { change?: Change; average?: Stats };
+  limits: Limits;
+  callerP95?: number | null;
+}) {
   const s = useStyles2(styles);
   const theme = useTheme2();
   const old = stats.change?.earlier;
-  const cells: Array<[string, string, string | undefined, string | undefined]> = [
-    ['Throughput', rateText(stats.rate), old && rateText(old.rate), undefined],
+  const { average } = stats;
+  const short = (x: string) => x.replace(' req/s', '/s');
+  const cells: Array<[string, (s: Stats) => string, string | undefined]> = [
+    ['Throughput', (x) => rateText(x.rate), undefined],
     [
-      'p95 latency',
-      latencyText(stats),
-      old && latencyText(old),
-      stats.change?.latency ? theme.colors.warning.text : undefined,
+      callerP95 === undefined ? 'p95 latency' : 'p95 of the callee',
+      latencyText,
+      problemText(theme, slowLevel(stats, limits)),
     ],
-    ['Errors', shareText(stats), old && shareText(old), problemText(theme, severity(stats, limits))],
+    ['Errors', shareText, problemText(theme, errorLevel(stats, limits))],
   ];
   return (
-    <div className={s.values}>
-      {cells.map(([name, value, before, color]) => (
-        <div key={name}>
-          <div className={s.sub}>{name}</div>
-          <div className={s.value} style={{ color }}>
-            {value}
+    <>
+      <div className={s.values}>
+        {cells.map(([name, text, color]) => (
+          <div key={name}>
+            <div className={s.sub}>{name}</div>
+            <div className={s.value} style={{ color }}>
+              {text(stats)}
+            </div>
+            {average && <div className={s.sub}>average {short(text(average))}</div>}
+            {old && <div className={s.sub}>before {short(text(old))}</div>}
           </div>
-          {before && <div className={s.sub}>before: {before}</div>}
+        ))}
+      </div>
+      {typeof callerP95 === 'number' && (
+        <div className={s.row}>
+          <span className={s.sub}>p95 that the caller measures</span>
+          <span className={s.number}>{timeText(callerP95)}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What the map found out about the service. */
+function Findings({ service, marks, limits }: { service: Service; marks?: Marks; limits: Limits }) {
+  const s = useStyles2(styles);
+  const theme = useTheme2();
+  const level = levelOf(service, limits);
+  const version = marks?.events?.filter((e) => e.kind === 'version').at(-1);
+  const lines = [
+    marks?.origin === 'errors' ? 'The errors probably start here, not in a callee.' : '',
+    marks?.origin === 'latency' ? 'The high latency probably starts here, not in a callee.' : '',
+    slowLevel(service, limits) ? `The latency is ${slowerText(service.change)} the earlier latency.` : '',
+    version ? `${version.text} is new in the time range.` : '',
+  ].filter(Boolean);
+  if (!lines.length && !marks?.alerts?.length) {
+    return null;
+  }
+  return (
+    <div className={s.findings} style={{ borderColor: problemColor(theme, level) ?? theme.colors.border.strong }}>
+      {lines.map((x) => (
+        <div key={x}>{x}</div>
+      ))}
+      {marks?.alerts?.map((a) => (
+        <div key={a.name}>
+          <Icon name="bell" size="sm" style={{ color: problemText(theme, 3) }} /> Firing alert {a.name}
+          {a.severity && ` (${a.severity})`}
         </div>
       ))}
     </div>
@@ -214,27 +284,26 @@ function ServiceTraceLinks({ service, traces, attributes, range, options }: Comm
 function LogLink({
   logs,
   range,
-  service,
+  found,
   title,
 }: {
   logs?: Source;
   range: TimeRange;
-  service: Service;
+  found: ReturnType<typeof useLogs>;
   title: string;
 }) {
-  const found = useLogs(logs, range);
-  const labels = found && service.kind === 'service' ? logLabels(found.names, service) : undefined;
-  if (!logs || !found || !labels) {
+  if (!logs || !found) {
     return null;
   }
   const sub = config.appSubUrl ?? '';
   const [from, to] = [range.from.valueOf(), range.to.valueOf()];
   const href = found.drilldown
-    ? logsDrilldownUrl(sub, logs.uid, labels, from, to)
-    : exploreUrl(sub, logs, { expr: logql(found.names, labels), queryType: 'range' }, from, to);
+    ? logsDrilldownUrl(sub, logs.uid, found.labels, from, to)
+    : exploreUrl(sub, logs, { expr: logql(found.names, found.labels), queryType: 'range' }, from, to);
   return (
     <LinkButton size="sm" variant="secondary" icon="gf-logs" href={href} target="_blank">
       {title}
+      {found.errors ? ` (${found.errors} errors)` : ''}
     </LinkButton>
   );
 }
@@ -304,6 +373,8 @@ function Exceptions({
   );
 }
 
+const LATENCY_NAMES = ['Callee', 'Caller'];
+
 function Graphs({
   source,
   range,
@@ -311,44 +382,68 @@ function Graphs({
   matchers,
   virtual,
   events,
-}: Pick<Common, 'source' | 'range' | 'metadata'> & { matchers: string[]; virtual: boolean; events?: ServiceEvent[] }) {
+  service,
+  before,
+  onChangeTimeRange,
+}: Pick<Common, 'source' | 'range' | 'metadata' | 'onChangeTimeRange'> & {
+  matchers: string[];
+  virtual: boolean;
+  events?: ServiceEvent[];
+  /** The service of the graphs. Without it, the graphs show a relation. */
+  service?: Service;
+  before?: Stats;
+}) {
   const s = useStyles2(styles);
-  const { value, error } = useGraphs(source, range, metadata, matchers, virtual);
-  const width = SIDE_WIDTH - 34;
+  const { value, error } = useGraphs(source, range, metadata, matchers, virtual, { caller: !service, service });
+  const common = { range, events, onChangeTimeRange, width: SIDE_WIDTH - 34 };
+  const versions = useMemo(
+    () => value?.versions.map((f) => Object.values(f.fields.find((x) => x.labels)?.labels ?? {})[0] || 'No version'),
+    [value]
+  );
+  const latencies = useMemo(() => value && [...value.p95, ...value.callerP95], [value]);
   return (
     <Section title="Over time">
       {error && <div className={s.sub}>{error}</div>}
       {!error && (
         <>
           <Graph
-            title="Throughput"
-            unit="reqps"
-            color="blue"
-            frames={value?.rate}
-            range={range}
-            width={width}
-            empty="No calls"
-            events={events}
-          />
-          <Graph
-            title="p95 latency"
-            unit="s"
-            color="purple"
-            frames={value?.p95}
-            range={range}
-            width={width}
-            empty="No latency below the limit"
-            events={events}
-          />
-          <Graph
+            {...common}
             title="Errors"
             unit="percent"
             color="red"
             frames={value?.errors}
-            range={range}
-            width={width}
+            before={before && errorShare(before)}
             empty="No calls"
-            events={events}
+          />
+          {!!versions?.length && (
+            <Graph
+              {...common}
+              title="Errors by version"
+              unit="percent"
+              color="red"
+              frames={value?.versions}
+              names={versions}
+              empty="No calls"
+            />
+          )}
+          <Graph
+            {...common}
+            title="p95 latency"
+            unit="s"
+            color="purple"
+            frames={latencies}
+            names={latencies && latencies.length > 1 ? LATENCY_NAMES : undefined}
+            before={before?.p95}
+            empty="No latency below the limit"
+          />
+          <Graph
+            {...common}
+            title="Throughput"
+            unit="reqps"
+            color="blue"
+            frames={value?.rate}
+            before={before?.rate}
+            empty="No calls"
           />
         </>
       )}
@@ -380,10 +475,15 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const { value: events } = useEvents(c.source, c.range, service, info);
   const { matchers } = serviceSelectors(c.metadata.names, service);
   const exceptions = useExceptions(c.traces, c.range, serviceExceptions(service, c.attributes));
+  const logs = useLogs(c.logs, c.range, service);
   const failed = causes.value?.reduce((sum, x) => sum + x.rate, 0) ?? 0;
   const first = (c.options.firstLabels ?? []).map(normal);
   const order = (name: string) => (first.includes(name) ? first.indexOf(name) : first.length);
-  const sorted = [...(info?.labels ?? [])].sort((a, b) => order(a.name) - order(b.name));
+  // Labels with two underscores are internal labels of the metric store.
+  const sorted = (info?.labels ?? [])
+    .filter((l) => !l.name.startsWith('__'))
+    .sort((a, b) => order(a.name) - order(b.name));
+  const shown = sorted.filter((l) => first.includes(l.name)).length;
   const vars: ScopedVars = {
     job: { text: jobOf(service), value: jobOf(service) },
     service: { text: service.name, value: service.name },
@@ -397,7 +497,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       <Header
         icon={service.kind}
         title={service.name}
-        sub={[KIND_TEXT[service.kind], service.namespace].filter(Boolean).join(', ')}
+        sub={[KIND_TEXT[service.kind], placeOf(c.graph, service)].filter(Boolean).join(', ')}
         explain={
           c.options.assistant !== 'off' && (
             <ExplainButton
@@ -414,6 +514,8 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
                   errors: causes.value,
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
                   events,
+                  origin: c.marks.get(service.id)?.origin,
+                  alerts: c.marks.get(service.id)?.alerts,
                   labels: info?.labels,
                 })
               }
@@ -438,10 +540,13 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
           </Button>
         )}
         <ServiceTraceLinks service={service} {...c} />
-        <LogLink logs={c.logs} range={c.range} service={service} title="Logs" />
+        <LogLink logs={c.logs} range={c.range} found={logs} title="Logs" />
         <CustomLinks target="service" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
       </div>
       <Values stats={service.rate === null ? { ...service, rate: service.out } : service} limits={c.limits} />
+      <Findings service={service} marks={c.marks.get(service.id)} limits={c.limits} />
+      <Relations title="Callees" calls={callees} side="target" {...c} />
+      <Relations title="Callers" calls={callers} side="source" {...c} />
       {causes.value && causes.value.length > 0 && (
         <Section title="Most frequent errors">
           {causes.value.map((x) => (
@@ -459,6 +564,8 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         matchers={matchers}
         virtual={service.kind !== 'service' || service.rate === null}
         events={events}
+        service={service}
+        before={service.change?.earlier}
       />
       {events && events.length > 0 && (
         <Section title="Events">
@@ -473,52 +580,99 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
           ))}
         </Section>
       )}
-      <Relations title="Callers" calls={callers} side="source" {...c} />
-      <Relations title="Callees" calls={callees} side="target" {...c} />
       {sorted.length > 0 && (
         <Section title="Labels">
-          {sorted.map((l) => (
-            <div key={l.name} className={s.row}>
-              <span className={s.label}>{l.name}</span>
-              <span className={s.grow} title={l.values.join(', ')}>
-                {l.values.length > 3 ? `${l.values.length} values` : l.values.join(', ')}
-              </span>
-            </div>
-          ))}
+          <Labels list={sorted.slice(0, shown)} />
+          {sorted.length > shown && (
+            <details className={s.fold}>
+              <summary>
+                <Icon name="angle-right" className="chevron" /> {shown ? 'Other labels' : 'All labels'} (
+                {sorted.length - shown})
+              </summary>
+              <Labels list={sorted.slice(shown)} />
+            </details>
+          )}
         </Section>
       )}
     </>
   );
 }
 
+function Labels({ list }: { list: Label[] }) {
+  const s = useStyles2(styles);
+  return list.map((l) => (
+    <div key={l.name} className={s.row}>
+      <span className={s.label} title={l.name}>
+        {l.name}
+      </span>
+      <span className={s.grow} title={l.values.join(', ')}>
+        {l.values.length > 3 ? `${l.values.length} values` : l.values.join(', ')}
+      </span>
+    </div>
+  ));
+}
+
+const SHORT_LIST = 6;
+
 function Relations({ title, calls, side, ...c }: Common & { title: string; calls: Call[]; side: 'source' | 'target' }) {
   const s = useStyles2(styles);
   const theme = useTheme2();
+  const [all, setAll] = useState(false);
+  // A call of a service to itself does not show a dependency.
+  const others = calls.filter((x) => x.source !== x.target);
+  const own = calls.find((x) => x.source === x.target);
   if (!calls.length) {
     return null;
   }
+  const sorted = [...others].sort(
+    (a, b) => levelOf(b, c.limits) - levelOf(a, c.limits) || b.failed - a.failed || (b.rate ?? 0) - (a.rate ?? 0)
+  );
   return (
     <Section title={title}>
-      {[...calls]
-        .sort((a, b) => b.failed - a.failed || (b.rate ?? 0) - (a.rate ?? 0))
-        .map((call) => {
-          const service = c.graph.services.get(call[side])!;
-          return (
-            <button
-              key={call[side]}
-              type="button"
-              className={s.button}
-              onClick={() => c.onSelect({ source: call.source, target: call.target })}
-            >
-              <Icon name={ICONS[service.kind]} size="sm" />
-              <span className={s.grow}>{service.name}</span>
-              <span className={s.number}>{rateText(call.rate)}</span>
-              <span className={s.share} style={{ color: problemText(theme, severity(call, c.limits)) }}>
-                {shareText(call)}
+      {(all ? sorted : sorted.slice(0, SHORT_LIST)).map((call) => {
+        const service = c.graph.services.get(call[side])!;
+        const level = levelOf(call, c.limits);
+        const loop = c.graph.calls.some((x) => x.source === call.target && x.target === call.source);
+        return (
+          <button
+            key={call[side]}
+            type="button"
+            className={s.button}
+            onClick={() => c.onSelect({ source: call.source, target: call.target })}
+          >
+            <Icon
+              name={PROBLEM_ICON[level] ?? ICONS[service.kind]}
+              size="sm"
+              style={{ color: problemColor(theme, level) }}
+            />
+            <span className={s.grow}>
+              {service.name}
+              {loop && (
+                <span title="The two services call each other">
+                  {' '}
+                  <Icon name="exchange-alt" size="xs" />
+                </span>
+              )}
+              <span className={s.place}>{placeOf(c.graph, service)}</span>
+            </span>
+            <span className={s.numbers}>
+              <span>{rateText(call.rate)}</span>
+              <span>
+                <span style={{ color: problemText(theme, slowLevel(call, c.limits)) }}>{latencyText(call)}</span>
+                {' · '}
+                <span style={{ color: problemText(theme, errorLevel(call, c.limits)) }}>{shareText(call)}</span>
               </span>
-            </button>
-          );
-        })}
+            </span>
+          </button>
+        );
+      })}
+      {sorted.length > SHORT_LIST && !all && (
+        <Button size="sm" variant="secondary" fill="text" onClick={() => setAll(true)}>
+          Show all {sorted.length}
+        </Button>
+      )}
+      {own && side === 'target' && <div className={s.sub}>Calls itself: {rateText(own.rate)}</div>}
+      {!sorted.length && side === 'source' && <div className={s.sub}>Only the service itself</div>}
     </Section>
   );
 }
@@ -530,6 +684,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const matchers = relationSelectors(c.metadata.names, source.identities, target.identities);
   const peers = c.options.peerAttributes ?? [];
   const exceptions = useExceptions(c.traces, c.range, relationExceptions(source, target, peers, c.attributes));
+  const logs = useLogs(c.logs, c.range, target);
   const name = (x: Service) => (
     <button type="button" className={s.name} onClick={() => c.onSelect({ service: x.id })}>
       {x.name}
@@ -551,7 +706,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
             {name(source)} <Icon name="arrow-right" /> {name(target)}
           </>
         }
-        sub={[source.namespace, target.namespace].filter(Boolean).join(' → ')}
+        sub={[...new Set([source, target].map((x) => placeOf(c.graph, x)).filter(Boolean))].join(' → ')}
         explain={
           c.options.assistant !== 'off' && (
             <ExplainButton
@@ -580,12 +735,18 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
             errors={tracesUrl(c.traces, c.range, relationQuery(source, target, true, peers, c.attributes))}
           />
         )}
-        <LogLink logs={c.logs} range={c.range} service={target} title={`Logs of ${target.name}`} />
+        <LogLink logs={c.logs} range={c.range} found={logs} title={`Logs of ${target.name}`} />
         <CustomLinks target="relation" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
       </div>
-      <Values stats={call} limits={c.limits} />
+      <Values stats={call} limits={c.limits} callerP95={target.kind === 'service' ? call.callerP95 : undefined} />
+      {logs?.errors !== undefined && (
+        <div className={s.row}>
+          <span className={s.sub}>Error logs of {target.name}</span>
+          <span className={s.number}>{logs.errors}</span>
+        </div>
+      )}
       <Exceptions {...c} service={target.kind === 'service' ? target : source} found={exceptions} />
-      <Graphs {...c} matchers={matchers} virtual={target.kind !== 'service'} />
+      <Graphs {...c} matchers={matchers} virtual={target.kind !== 'service'} before={call.change?.earlier} />
     </>
   );
 }
@@ -597,7 +758,9 @@ function RelationList({ edge, ...c }: Common & { edge: EdgeData }) {
     <>
       <Header title={`${edge.calls.length} relations`} sub="Select a relation" onClose={() => c.onSelect(undefined)} />
       {[...edge.calls]
-        .sort((a, b) => b.failed - a.failed || (b.rate ?? 0) - (a.rate ?? 0))
+        .sort(
+          (a, b) => levelOf(b, c.limits) - levelOf(a, c.limits) || b.failed - a.failed || (b.rate ?? 0) - (a.rate ?? 0)
+        )
         .map((call) => (
           <button
             key={`${call.source} ${call.target}`}
@@ -607,9 +770,10 @@ function RelationList({ edge, ...c }: Common & { edge: EdgeData }) {
           >
             <span className={s.grow}>
               {c.graph.services.get(call.source)?.name} → {c.graph.services.get(call.target)?.name}
+              <span className={s.place}>{placeOf(c.graph, c.graph.services.get(call.target)!)}</span>
             </span>
             <span className={s.number}>{rateText(call.rate)}</span>
-            <span className={s.share} style={{ color: problemText(theme, severity(call, c.limits)) }}>
+            <span className={s.share} style={{ color: problemText(theme, errorLevel(call, c.limits)) }}>
               {shareText(call)}
             </span>
           </button>
@@ -653,6 +817,30 @@ const styles = (theme: GrafanaTheme2) => ({
   }),
   value: css({ fontSize: 16, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }),
   section: css({ marginTop: theme.spacing(2) }),
+  fold: css({
+    summary: { cursor: 'pointer', listStyle: 'none', fontSize: 12 },
+    '&[open] .chevron': { transform: 'rotate(90deg)' },
+  }),
+  findings: css({
+    margin: theme.spacing(1, 0),
+    padding: theme.spacing(0.75, 1),
+    borderLeft: '3px solid',
+    background: theme.colors.background.secondary,
+    fontSize: 12,
+  }),
+  place: css({
+    display: 'block',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    fontSize: 11,
+    color: theme.colors.text.secondary,
+  }),
+  numbers: css({
+    display: 'grid',
+    justifyItems: 'end',
+    fontVariantNumeric: 'tabular-nums',
+    whiteSpace: 'nowrap',
+  }),
   row: css({ display: 'flex', gap: theme.spacing(1), padding: '3px 0', fontSize: 12 }),
   grow: css({ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   exception: css({

@@ -1,4 +1,18 @@
-import { Call, CardData, Change, EdgeData, Group, Kind, Service, ServiceGraph, Stats, VisibleGraph } from '../types';
+import {
+  Call,
+  CardData,
+  Change,
+  EdgeData,
+  Group,
+  GroupState,
+  Kind,
+  Marks,
+  ProblemKind,
+  Service,
+  ServiceGraph,
+  Stats,
+  VisibleGraph,
+} from '../types';
 
 export type Row = Record<string, string | number | null | undefined>;
 export interface Tables {
@@ -13,8 +27,12 @@ export interface Tables {
 export const NO_TABLES: Tables = { total: [], failed: [], serverP95: [], clientP95: [], serviceP95: [], calleeP95: [] };
 
 export interface Limits {
+  /** Percent of the calls. */
   warning: number;
   critical: number;
+  /** Times the earlier latency. */
+  slow: number;
+  verySlow: number;
 }
 
 const KIND_GROUP: Partial<Record<Kind, string>> = {
@@ -44,6 +62,20 @@ export const severity = (s: Stats, limits: Limits) => {
   const share = errorShare(s);
   return share === null ? 0 : share >= limits.critical ? 3 : share >= limits.warning ? 2 : 1;
 };
+
+type Changed = Stats & { change?: Change };
+export const slowLevel = (s: Changed, limits: Limits) => {
+  const x = s.change?.slower ?? 1;
+  return x >= limits.verySlow ? 3 : x >= limits.slow ? 2 : 0;
+};
+/** Errors at the same level as in the earlier period are normal for the service, so they count one level less. */
+export const errorLevel = (s: Changed, limits: Limits) => {
+  const level = severity(s, limits);
+  return level > 1 && s.change?.earlier && !s.change.errors ? level - 1 : level;
+};
+/** 0 is unknown, 1 is healthy, 2 is a warning, 3 is critical. */
+export const levelOf = (s: Changed, limits: Limits) => Math.max(errorLevel(s, limits), slowLevel(s, limits));
+export const hasProblem = (s: Changed, limits: Limits) => severity(s, limits) > 1 || levelOf(s, limits) > 1;
 
 export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGraph {
   const services = new Map<string, Service>();
@@ -190,7 +222,15 @@ export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGra
     tables.total,
     (row) => [serviceOf(row, 'client'), serviceOf(row, 'server')],
     (s, t, value) => {
-      calls.set(keyOf(s.id, t.id), { source: s.id, target: t.id, rate: value, failed: 0, p95: null, long: false });
+      calls.set(keyOf(s.id, t.id), {
+        source: s.id,
+        target: t.id,
+        rate: value,
+        failed: 0,
+        p95: null,
+        callerP95: null,
+        long: false,
+      });
       t.rate = (t.rate ?? 0) + value;
       s.out += value;
     }
@@ -225,6 +265,13 @@ export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGra
         addLatency(calls.get(keyOf(sides[0].id, sides[1].id)), row.value);
       }
     });
+  tables.clientP95.forEach((row) => {
+    const sides = existing(row);
+    const call = sides && calls.get(keyOf(sides[0].id, sides[1].id));
+    if (call && call.callerP95 === null && typeof row.value === 'number' && Number.isFinite(row.value)) {
+      call.callerP95 = row.value;
+    }
+  });
   callLatency(tables.serverP95, false);
   callLatency(tables.clientP95, true);
   const targets = new Map(tables.total.map((row) => [serverKey(row, groupBy), serviceOf(row, 'server')]));
@@ -259,8 +306,36 @@ const rowKey = (row: Row, groupBy: string[]) =>
     serverKey(row, groupBy),
   ]);
 
-/** Adds the difference to the same services and relations in an earlier period. */
-export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph): ServiceGraph {
+const statsOf = ({ rate, failed, p95, long }: Stats): Stats => ({ rate, failed, p95, long });
+
+/**
+ * Replaces the values of the complete time range with the values of its last minutes. A service that did not get calls in
+ * these minutes stays on the map.
+ */
+export function withRecent(average: ServiceGraph, recent: ServiceGraph): ServiceGraph {
+  const calls = new Map(recent.calls.map((c) => [keyOf(c.source, c.target), c]));
+  const none = (s: Stats): Stats => ({ rate: s.rate === null ? null : 0, failed: 0, p95: null, long: false });
+  return {
+    ...average,
+    services: new Map(
+      [...average.services].map(([id, s]) => {
+        const r = recent.services.get(id);
+        return [id, { ...s, ...(r ? statsOf(r) : none(s)), out: r?.out ?? 0, average: statsOf(s) }];
+      })
+    ),
+    calls: average.calls.map((c) => {
+      const r = calls.get(keyOf(c.source, c.target));
+      return { ...c, ...(r ? statsOf(r) : none(c)), callerP95: r?.callerP95 ?? null, average: statsOf(c) };
+    }),
+  };
+}
+
+/** With fewer calls, one call changes the share of errors or the latency too much. */
+const MIN_FAILED = 3;
+const MIN_CALLS = 10;
+
+/** Adds the difference to the same services and relations in an earlier period. The values are from "seconds" seconds. */
+export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph, seconds: number): ServiceGraph {
   if (!earlier.calls.length) {
     return now;
   }
@@ -268,17 +343,114 @@ export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph): Service
   const change = (s: Stats, old: Stats | undefined): Change => {
     const share = errorShare(s) ?? 0;
     const oldShare = old ? (errorShare(old) ?? 0) : 0;
+    const before = old?.p95 ?? null;
+    const enough = (s.rate ?? 0) * seconds >= MIN_CALLS;
+    const slower =
+      !enough || !before
+        ? 1
+        : s.long
+          ? Infinity
+          : s.p95 !== null && s.p95 - before >= 0.02
+            ? Math.max(1, s.p95 / before)
+            : 1;
     return {
       isNew: !old,
-      errors: !!old && share - oldShare >= 1 && share >= 2 * oldShare,
-      latency: !!old && s.p95 !== null && old.p95 !== null && s.p95 >= 1.5 * old.p95 && s.p95 - old.p95 >= 0.02,
-      earlier: old,
+      errors: !!old && share - oldShare >= 1 && share >= 2 * oldShare && s.failed * seconds >= MIN_FAILED,
+      slower,
+      earlier: old && statsOf(old),
     };
   };
   return {
     ...now,
     services: new Map([...now.services].map(([id, s]) => [id, { ...s, change: change(s, earlier.services.get(id)) }])),
     calls: now.calls.map((c) => ({ ...c, change: change(c, before.get(keyOf(c.source, c.target))) })),
+  };
+}
+
+/**
+ * The services where a problem starts: they have a problem and they do not call another service with a problem. When some
+ * problems are new since the earlier period, only these count.
+ */
+export function problemOrigins(graph: ServiceGraph, limits: Limits): Map<string, ProblemKind> {
+  const others = graph.calls.filter((c) => c.source !== c.target);
+  const deepest = (calls: Call[]) => {
+    const next = new Map<string, string[]>();
+    calls.forEach((c) => next.set(c.source, [...(next.get(c.source) ?? []), c.target]));
+    const reach = new Map<string, Set<string>>();
+    const reachable = (id: string) => {
+      let seen = reach.get(id);
+      if (!seen) {
+        seen = new Set<string>();
+        const todo = [id];
+        while (todo.length) {
+          (next.get(todo.pop()!) ?? []).forEach((t) => {
+            if (!seen!.has(t)) {
+              seen!.add(t);
+              todo.push(t);
+            }
+          });
+        }
+        reach.set(id, seen);
+      }
+      return seen;
+    };
+    // Services can call each other in a loop. Then each of them calls a service with a problem, and the worst one counts.
+    const rank = (id: string) => graph.services.get(id)!;
+    const done = new Set<string>();
+    return [...new Set(calls.map((c) => c.target))]
+      .filter((id) => [...reachable(id)].every((t) => reachable(t).has(id)))
+      .sort((a, b) => rank(b).failed - rank(a).failed || (rank(b).change?.slower ?? 1) - (rank(a).change?.slower ?? 1))
+      .filter((id) => {
+        const first = !done.has(id);
+        [id, ...reachable(id)].forEach((t) => done.add(t));
+        return first;
+      });
+  };
+  const isNew = (c: Call) =>
+    !!c.change && (slowLevel(c, limits) > 1 || ((c.change.errors || c.change.isNew) && severity(c, limits) > 1));
+  const changed = others.filter(isNew);
+  // Without a new problem, only services with many errors count. Their problem is possibly older than the earlier period.
+  const isFailing = (c: Call) => levelOf(c, limits) > 1 && levelOf(graph.services.get(c.target)!, limits) > 1;
+  const calls = changed.length ? changed : others.filter(isFailing);
+  return new Map(
+    deepest(calls).map((id) => {
+      const own = calls.filter((c) => c.target === id);
+      const errors = own.some((c) => errorLevel(c, limits) > 1 || (c.change?.errors && severity(c, limits) > 1));
+      return [id, errors ? 'errors' : 'latency'];
+    })
+  );
+}
+
+/** The groups by their titles. The URL contains the titles, because they are shorter than the IDs. */
+const titlesOf = (graph: ServiceGraph, id: string): string[] => {
+  const g = graph.groups.get(id)!;
+  return [...(g.parent ? titlesOf(graph, g.parent) : []), g.title];
+};
+const samePath = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+export function groupStates(graph: ServiceGraph, state: GroupState): Map<string, boolean> {
+  const result = new Map<string, boolean>();
+  graph.groups.forEach((g) => {
+    const path = titlesOf(graph, g.id);
+    if (state.open.some((p) => samePath(p, path))) {
+      result.set(g.id, true);
+    } else if (state.closed.some((p) => samePath(p, path))) {
+      result.set(g.id, false);
+    } else if (state.all !== undefined) {
+      // "Close all" closes the inner groups, so that the map still shows the outer groups.
+      result.set(g.id, state.all || g.groups.length > 0);
+    }
+  });
+  return result;
+}
+
+export function toggleGroup(graph: ServiceGraph, state: GroupState, id: string, open: boolean): GroupState {
+  const path = titlesOf(graph, id);
+  const without = (list: string[][]) => list.filter((p) => !samePath(p, path));
+  return {
+    ...state,
+    open: open ? [...without(state.open), path] : without(state.open),
+    closed: open ? without(state.closed) : [...without(state.closed), path],
   };
 }
 
@@ -312,7 +484,8 @@ export function buildVisibleGraph(
   graph: ServiceGraph,
   state: Map<string, boolean>,
   collapseAbove: number,
-  limits: Limits
+  limits: Limits,
+  marks: Map<string, Marks> = new Map()
 ): VisibleGraph {
   const closedFrom = closedDepth(graph, collapseAbove);
   const cards = new Map<string, CardData>();
@@ -330,8 +503,10 @@ export function buildVisibleGraph(
       parent,
       size: 1,
       failing: 0,
-      level: severity(s, limits),
+      slow: 0,
+      level: levelOf(s, limits),
       words: '',
+      marks: marks.get(id) ?? {},
       ids: [id],
       names: [s.name, ...titles(s)],
     });
@@ -351,20 +526,31 @@ export function buildVisibleGraph(
       return;
     }
     const all = ids.map((id) => graph.services.get(id)!);
+    const own = ids.flatMap((id) => marks.get(id) ?? []);
+    const origins = own.flatMap((m) => m.origin ?? []);
+    const entry = own.reduce((sum, m) => sum + (m.entry ?? 0), 0);
     cards.set(group.id, {
       id: group.id,
       title: group.title,
       subtitle: group.label,
       kind: 'group',
       parent: group.parent ?? '',
-      rate: null,
+      rate: entry || null,
       failed: 0,
       p95: null,
       long: false,
       out: 0,
       size: ids.length,
-      failing: all.filter((s) => severity(s, limits) > 1).length,
-      level: Math.max(...all.map((s) => severity(s, limits))),
+      failing: all.filter((s) => errorLevel(s, limits) > 1).length,
+      slow: all.filter((s) => slowLevel(s, limits) > 1).length,
+      level: Math.max(...all.map((s) => levelOf(s, limits))),
+      marks: {
+        origin: origins.includes('errors') ? 'errors' : origins[0],
+        events: own.flatMap((m) => m.events ?? []).sort((a, b) => a.time - b.time),
+        alerts: own.flatMap((m) => m.alerts ?? []),
+        entry: entry || undefined,
+        context: own.length === ids.length && own.every((m) => m.context),
+      },
       words: (!group.label && KIND_WORDS[all[0].kind]) || 'services',
       ids,
       names: all.flatMap((s) => [s.name, ...titles(s)]),
@@ -398,7 +584,7 @@ export function buildVisibleGraph(
     // The p95 of more than one relation needs the histograms, so a combined line shows the highest p95.
     edge.p95 = call.p95 === null ? edge.p95 : Math.max(edge.p95 ?? 0, call.p95);
     edge.calls.push(call);
-    edge.level = Math.max(edge.level, severity(call, limits));
+    edge.level = Math.max(edge.level, levelOf(call, limits));
     edges.set(id, edge);
   });
   edges.forEach((e) => {
@@ -408,10 +594,11 @@ export function buildVisibleGraph(
       e.change = {
         isNew: changes.length === e.calls.length && changes.every((c) => c.isNew),
         errors: changes.some((c) => c.errors),
-        latency: changes.some((c) => c.latency),
+        slower: Math.max(...changes.map((c) => c.slower)),
         earlier: e.calls.length === 1 ? changes[0].earlier : undefined,
       };
     }
+    e.average = e.calls.length === 1 ? e.calls[0].average : undefined;
     const source = cards.get(e.source)!;
     const target = cards.get(e.target)!;
     if (target.kind === 'group') {

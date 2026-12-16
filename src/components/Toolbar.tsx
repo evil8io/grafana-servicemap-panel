@@ -1,20 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
-import {
-  Button,
-  Checkbox,
-  Combobox,
-  FilterInput,
-  IconButton,
-  MultiCombobox,
-  RadioButtonGroup,
-  Tooltip,
-  useStyles2,
-} from '@grafana/ui';
+import { Button, Combobox, FilterInput, IconButton, MultiCombobox, RadioButtonGroup, useStyles2 } from '@grafana/ui';
 import { labelValues, Source } from '../data/api';
 import { PREFIX } from '../model/promql';
-import { Compare, Direction, Filter, Operator, View } from '../types';
+import { Compare, Direction, Filter, FocusDirection, Operator, Values, View } from '../types';
 
 const OPERATORS: Operator[] = ['=', '!=', '=~', '!~'];
 const COMPARE: Array<{ value: Compare; label: string }> = [
@@ -23,6 +13,12 @@ const COMPARE: Array<{ value: Compare; label: string }> = [
   { value: '1h', label: '1 hour earlier' },
   { value: '1d', label: '1 day earlier' },
   { value: '7d', label: '1 week earlier' },
+  { value: 'version', label: 'Before the last new version' },
+];
+const FOCUS: Array<{ value: FocusDirection; label: string }> = [
+  { value: 'both', label: 'Callers and callees' },
+  { value: 'callers', label: 'Only callers' },
+  { value: 'callees', label: 'Only callees' },
 ];
 const STEPS = [
   { value: 1, label: '1 step' },
@@ -40,8 +36,10 @@ interface Props {
   /** The names in the metrics, by their normal form. */
   labels: Map<string, string>;
   focusName?: string;
-  /** The traces show which services belong to the same requests. */
-  canTrace: boolean;
+  /** The number of services near the focus that are not in the same traces. */
+  hidden: number;
+  /** The number of services that match the search. */
+  found: number;
   /** The button for the Grafana Assistant. */
   explain?: React.ReactNode;
   onChange: (patch: Partial<View>) => void;
@@ -57,7 +55,8 @@ export function Toolbar({
   view,
   labels,
   focusName,
-  canTrace,
+  hidden,
+  found,
   explain,
   onChange,
   onFind,
@@ -67,9 +66,79 @@ export function Toolbar({
   const s = useStyles2(styles);
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) {
+      return;
+    }
+    // The lists of the controls are outside of the menu in the page.
+    const close = (e: PointerEvent) => {
+      const target = e.target as HTMLElement;
+      if (!menuRef.current?.contains(target) && !target.closest('#grafana-portal-container, [role="listbox"]')) {
+        setMenu(false);
+      }
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [menu]);
   const names = [...new Set([...view.groupBy, ...labels.keys()])];
   const title = (name: string) => labels.get(name) ?? name;
-  const controls = (
+  const focus = view.focus;
+  const settings = (
+    <>
+      <Field label="Group by">
+        <MultiCombobox
+          aria-label="Group by"
+          placeholder="Group by"
+          options={names.map((value) => ({ value, label: title(value) }))}
+          value={view.groupBy}
+          onChange={(list) => onChange({ groupBy: list.map((o) => o.value) })}
+        />
+      </Field>
+      <Field label="Groups">
+        <div className={s.group}>
+          <Button variant="secondary" onClick={onOpenAll}>
+            Open all
+          </Button>
+          <Button variant="secondary" onClick={onCloseAll}>
+            Close all
+          </Button>
+        </div>
+      </Field>
+      <Field label="Direction">
+        <RadioButtonGroup<Direction>
+          fullWidth
+          options={[
+            { value: 'LR', label: 'Left to right' },
+            { value: 'TB', label: 'Top to bottom' },
+          ]}
+          value={view.direction}
+          onChange={(direction) => onChange({ direction })}
+        />
+      </Field>
+      <Field label="Values">
+        <RadioButtonGroup<Values>
+          fullWidth
+          options={[
+            { value: 'recent', label: 'Last 5 minutes' },
+            { value: 'average', label: 'Average' },
+          ]}
+          value={view.values}
+          onChange={(values) => onChange({ values })}
+        />
+      </Field>
+      <Field label="Compare with">
+        <Combobox
+          aria-label="Compare with"
+          options={COMPARE}
+          value={view.compare}
+          onChange={(o) => onChange({ compare: o.value })}
+        />
+      </Field>
+    </>
+  );
+  const filters = (
     <>
       {view.filters.map((f, i) => (
         <span key={`${i} ${f.label}`} className={s.chip}>
@@ -102,33 +171,41 @@ export function Toolbar({
         variant={view.onlyErrors ? 'primary' : 'secondary'}
         icon="exclamation-triangle"
         aria-pressed={view.onlyErrors}
+        tooltip="Shows only the calls with errors or with a higher latency than before"
         onClick={() => onChange({ onlyErrors: !view.onlyErrors })}
       >
-        Only errors
+        Only problems
       </Button>
-      {view.focus && (
+      {focus && (
         <span className={s.chip}>
-          Focus{view.focus.namespace ? ' on namespace' : ''}: {focusName ?? 'service without calls'}
+          Focus{focus.namespace ? ' on namespace' : ''}: {focusName ?? 'service without calls'}
+          <Combobox
+            width={24}
+            aria-label="Direction of the focus"
+            options={FOCUS}
+            value={focus.direction ?? 'both'}
+            onChange={(o) => onChange({ focus: { ...focus, direction: o.value } })}
+          />
           <Combobox
             width={14}
             aria-label="Steps around the service"
             options={STEPS}
-            value={view.focus.steps}
-            onChange={(o) => onChange({ focus: { ...view.focus!, steps: o.value } })}
+            value={focus.steps}
+            onChange={(o) => onChange({ focus: { ...focus, steps: o.value } })}
           />
-          {canTrace && view.focus.steps !== 1 && (
-            <Tooltip content="Shows only the services that occur in the same traces as the focus">
-              <span>
-                <Checkbox
-                  label="Same traces only"
-                  value={!view.focus.mixed}
-                  onChange={(e) => {
-                    const { mixed, ...rest } = view.focus!;
-                    onChange({ focus: e.currentTarget.checked ? rest : { ...rest, mixed: true } });
-                  }}
-                />
-              </span>
-            </Tooltip>
+          {(hidden > 0 || focus.mixed) && (
+            <Button
+              size="sm"
+              variant="secondary"
+              fill="text"
+              tooltip="These services are near the focus, but they are not in the same traces"
+              onClick={() => {
+                const { mixed, ...rest } = focus;
+                onChange({ focus: mixed ? rest : { ...rest, mixed: true } });
+              }}
+            >
+              {focus.mixed ? 'Hide unrelated' : `${hidden} hidden`}
+            </Button>
           )}
           <IconButton
             name="times"
@@ -138,45 +215,10 @@ export function Toolbar({
           />
         </span>
       )}
-      <span className={s.space} />
-      <div className={s.group}>
-        <span className={s.label}>Group by</span>
-        <MultiCombobox
-          aria-label="Group by"
-          placeholder="Group by"
-          width="auto"
-          minWidth={24}
-          maxWidth={60}
-          options={names.map((value) => ({ value, label: title(value) }))}
-          value={view.groupBy}
-          onChange={(list) => onChange({ groupBy: list.map((o) => o.value) })}
-        />
-      </div>
-      <Combobox
-        width={22}
-        aria-label="Compare with"
-        options={COMPARE}
-        value={view.compare}
-        onChange={(o) => onChange({ compare: o.value })}
-      />
-      <RadioButtonGroup<Direction>
-        options={[
-          { value: 'LR', icon: 'arrow-right', description: 'Left to right', ariaLabel: 'Left to right' },
-          { value: 'TB', icon: 'arrow-down', description: 'Top to bottom', ariaLabel: 'Top to bottom' },
-        ]}
-        value={view.direction}
-        onChange={(direction) => onChange({ direction })}
-      />
-      <Button variant="secondary" fill="text" onClick={onOpenAll}>
-        Open all
-      </Button>
-      <Button variant="secondary" fill="text" onClick={onCloseAll}>
-        Close all
-      </Button>
-      {explain}
     </>
   );
-  const reduced = view.filters.length > 0 || view.onlyErrors || !!view.focus;
+  const searching = !!view.search.trim();
+  const reduced = view.filters.length > 0 || view.onlyErrors || !!focus;
   return (
     <div className={s.toolbar}>
       <div className={s.search}>
@@ -185,22 +227,84 @@ export function Toolbar({
           aria-label="Find a service or group"
           value={view.search}
           escapeRegex={false}
-          onChange={(search) => onChange({ search })}
+          onChange={(search) => onChange({ search, ...(search.trim() ? {} : { searchOnly: false }) })}
           onKeyDown={(e) => e.key === 'Enter' && onFind()}
         />
       </div>
+      {searching && (
+        <>
+          <span className={s.label} aria-live="polite">
+            {found === 1 ? '1 match' : `${found} matches`}
+          </span>
+          <Button
+            variant={view.searchOnly ? 'primary' : 'secondary'}
+            aria-pressed={view.searchOnly}
+            tooltip="Hides the services that do not match and do not call a match"
+            onClick={() => onChange({ searchOnly: !view.searchOnly })}
+          >
+            Only matches
+          </Button>
+        </>
+      )}
       {compact && (
         <Button
           variant={reduced ? 'primary' : 'secondary'}
-          icon="sliders-v-alt"
-          tooltip="Filters and view"
-          aria-label="Filters and view"
+          icon="filter"
+          tooltip="Filters"
+          aria-label="Filters"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         />
       )}
-      {!compact && controls}
-      {compact && open && <div className={s.popover}>{controls}</div>}
+      {!compact && filters}
+      <span className={s.space} />
+      <RadioButtonGroup<View['mode']>
+        options={[
+          { value: 'map', icon: 'sitemap', description: 'Map', ariaLabel: 'Map' },
+          { value: 'list', icon: 'list-ul', description: 'List', ariaLabel: 'List' },
+        ]}
+        value={view.mode}
+        onChange={(mode) => onChange({ mode })}
+      />
+      <div ref={menuRef} className={s.menuParent}>
+        <Button
+          variant="secondary"
+          icon="sliders-v-alt"
+          aria-label="View"
+          aria-expanded={menu}
+          tooltip={compact ? 'View' : undefined}
+          onClick={() => setMenu(!menu)}
+        >
+          {compact ? undefined : 'View'}
+        </Button>
+        {menu && (
+          <div
+            className={s.menu}
+            role="dialog"
+            aria-label="View"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setMenu(false);
+              }
+            }}
+          >
+            {settings}
+          </div>
+        )}
+      </div>
+      {explain}
+      {compact && open && <div className={s.popover}>{filters}</div>}
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  const s = useStyles2(styles);
+  return (
+    <div className={s.field}>
+      <div className={s.label}>{label}</div>
+      {children}
     </div>
   );
 }
@@ -267,6 +371,23 @@ function FilterForm({ source, range, labels, onAdd, onCancel }: FormProps) {
 }
 
 const styles = (theme: GrafanaTheme2) => ({
+  menuParent: css({ position: 'relative' }),
+  menu: css({
+    position: 'absolute',
+    top: 36,
+    right: 0,
+    zIndex: 25,
+    width: 340,
+    maxWidth: '90vw',
+    display: 'grid',
+    gap: theme.spacing(1.5),
+    padding: theme.spacing(2),
+    background: theme.colors.background.elevated,
+    border: `1px solid ${theme.colors.border.medium}`,
+    borderRadius: theme.shape.radius.default,
+    boxShadow: theme.shadows.z3,
+  }),
+  field: css({ display: 'grid', gap: theme.spacing(0.5), justifyItems: 'stretch' }),
   popover: css({
     position: 'absolute',
     top: 36,

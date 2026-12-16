@@ -1,0 +1,69 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigestsToSemver",
+    "group:allNonMajor",
+    ":disableDependencyDashboard"
+  ],
+  "labels": ["renovate"],
+  "rebaseWhen": "behind-base-branch",
+  "ignorePaths": ["**/node_modules/**", ".config/**"],
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "Wait 5 days after a release before the update, so that a harmful version is found first.",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "5 days"
+    },
+    {
+      "description": "A custom manager updates these actions, because their tags start with the name of the action.",
+      "enabled": false,
+      "matchDepNames": ["grafana/plugin-actions"],
+      "matchManagers": ["github-actions"]
+    },
+    {
+      "description": "The versions of the Grafana packages follow the Grafana releases. @grafana/ui 100.0.0 does not belong to a Grafana release.",
+      "allowedVersions": "<100",
+      "matchDepNames": ["@grafana/ui"]
+    },
+    {
+      "description": "eslint-plugin-react does not support ESLint 10.",
+      "allowedVersions": "<10",
+      "matchDepNames": ["eslint"]
+    },
+    {
+      "description": "typescript-eslint does not support TypeScript 6.1 or later.",
+      "allowedVersions": "<6.1",
+      "matchDepNames": ["typescript"]
+    },
+    {
+      "description": "Leave the Node range in engines alone. The range is a requirement, not a dependency.",
+      "enabled": false,
+      "matchDepTypes": ["engines"],
+      "matchManagers": ["npm"]
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Grafana version of the demo",
+      "managerFilePatterns": ["/^docker-compose\\.yaml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n.*:-(?<currentValue>[^}]+)}"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "The actions of Grafana with tags such as build-plugin/v2.0.3",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.yml$/"],
+      "matchStrings": [
+        "uses: (?<depName>(?<packageName>grafana/plugin-actions)/(?<action>[a-z0-9-]+))@(?<currentDigest>[a-f0-9]{40}) # (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "regex:^(?<compatibility>[a-z0-9-]+)/v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    }
+  ]
+}

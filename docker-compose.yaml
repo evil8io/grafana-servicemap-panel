@@ -3,13 +3,17 @@ services:
     extends:
       file: .config/docker-compose-base.yaml
       service: grafana
+    build:
+      args:
+        # renovate: datasource=docker depName=grafana/grafana
+        grafana_version: ${GRAFANA_VERSION:-13.4.0}
     depends_on:
       - prometheus
       - tempo
 
   # Sends synthetic traces of a web shop to the collector.
   generator:
-    image: docker.io/library/node:22-alpine
+    image: docker.io/library/node:26-alpine
     command: ['node', '/demo/generator.mjs']
     environment:
       OTLP_ENDPOINT: http://collector:4318/v1/traces
@@ -41,7 +45,7 @@ services:
       - prometheus
 
   loki:
-    image: docker.io/grafana/loki:3.7.10
+    image: docker.io/grafana/loki:3.7.11
     command: ['-config.file=/etc/loki/local-config.yaml']
 
   prometheus:
@@ -54,5 +58,6 @@ services:
       - --enable-feature=exemplar-storage
     volumes:
       - ./demo/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./demo/alerts.yml:/etc/prometheus/alerts.yml:ro
     ports:
       - '127.0.0.1:9090:9090'

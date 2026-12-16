@@ -1,7 +1,7 @@
-import { Call, Service, ServiceGraph, Stats } from '../types';
+import { Call, FiringAlert, Marks, ProblemKind, Service, ServiceGraph, Stats } from '../types';
 import { ServiceEvent } from './events';
 import { Exception } from './exceptions';
-import { errorShare, Limits, severity } from './graph';
+import { errorShare, levelOf, Limits, problemOrigins, severity } from './graph';
 
 /** The question and the facts for the Grafana Assistant. */
 export interface Question {
@@ -19,6 +19,8 @@ export interface Facts {
   exceptions?: Exception[];
   events?: ServiceEvent[];
   labels?: Array<{ name: string; values: string[] }>;
+  origin?: ProblemKind;
+  alerts?: FiringAlert[];
 }
 
 const MAX_RELATIONS = 20;
@@ -41,6 +43,10 @@ const values = (s: Stats & { change?: Service['change'] }) => ({
       }
     : {}),
   ...(s.change?.isNew ? { newSinceTheEarlierPeriod: true } : {}),
+  ...(s.change?.errors ? { moreErrorsThanInTheEarlierPeriod: true } : {}),
+  ...((s.change?.slower ?? 1) > 1
+    ? { timesTheEarlierLatency: Number.isFinite(s.change!.slower) ? round(s.change!.slower) : 'above the limit' }
+    : {}),
 });
 
 const relation = (graph: ServiceGraph, c: Call) => ({
@@ -80,11 +86,14 @@ const details = (f: Facts) => ({
   ...(f.labels?.length
     ? { labels: Object.fromEntries(f.labels.filter((l) => l.values.length <= 3).map((l) => [l.name, l.values])) }
     : {}),
+  ...(f.alerts?.length ? { firingAlerts: f.alerts } : {}),
+  ...(f.origin ? { thePanelFoundThatTheProblemStartsHere: f.origin } : {}),
   ...(f.queries ? { queries: f.queries } : {}),
 });
 
 const TASK =
   'Find the most probable root cause. Follow the relations to the deepest service with a problem, because its callers often show only the effect. ' +
+  'Report a change from the earlier period first, because errors at the same level as before are normal. ' +
   'Compare the start of the problem with new versions and restarts. Report separate problems separately, also high latency without errors. Use the data sources in the context. Give the evidence for each statement, and say what you did not check.';
 
 export function askAboutService(graph: ServiceGraph, service: Service, facts: Facts): Question {
@@ -116,17 +125,20 @@ export function askAboutRelation(graph: ServiceGraph, call: Call, facts: Facts):
   };
 }
 
-/** The services with errors that do not call another service with errors. The errors of the other services can be an effect. */
-export function deepestProblems(graph: ServiceGraph, limits: Limits): Service[] {
-  const failing = graph.calls.filter((c) => c.source !== c.target && severity(c, limits) > 1);
-  const callers = new Set(failing.map((c) => c.source));
-  const ids = new Set(failing.map((c) => c.target).filter((id) => !callers.has(id)));
-  return [...ids].map((id) => graph.services.get(id)!).sort((a, b) => b.failed - a.failed);
-}
-
-export function askAboutMap(graph: ServiceGraph, limits: Limits, filters: string[], facts: Facts): Question {
+export function askAboutMap(
+  graph: ServiceGraph,
+  limits: Limits,
+  filters: string[],
+  facts: Facts,
+  marks: Map<string, Marks> = new Map(),
+  comparedWith = ''
+): Question {
+  const origins = [...problemOrigins(graph, limits)].map(([id, kind]) => ({ service: graph.services.get(id)!, kind }));
+  const versions = [...marks].flatMap(([id, m]) =>
+    (m.events ?? []).map((e) => ({ service: nameOf(graph.services.get(id)!), time: iso(e.time), text: e.text }))
+  );
   const failing = graph.calls.filter((c) => severity(c, limits) > 1);
-  const changed = graph.calls.filter((c) => c.change && (c.change.isNew || c.change.errors || c.change.latency));
+  const changed = graph.calls.filter((c) => c.change && (c.change.isNew || c.change.errors || c.change.slower > 1));
   return {
     title: 'Service map',
     prompt: `What is wrong with the services in the time range? ${TASK}`,
@@ -134,8 +146,13 @@ export function askAboutMap(graph: ServiceGraph, limits: Limits, filters: string
       services: graph.services.size,
       relations: graph.calls.length,
       ...(filters.length ? { filters } : {}),
+      ...(comparedWith ? { earlierPeriod: comparedWith } : {}),
+      servicesWhereProblemsStart: origins
+        .sort((a, b) => levelOf(b.service, limits) - levelOf(a.service, limits))
+        .slice(0, MAX_RELATIONS)
+        .map(({ service, kind }) => ({ name: nameOf(service), problem: kind, ...values(service) })),
+      ...(versions.length ? { newVersionsAndRestarts: versions.slice(0, MAX_RELATIONS) } : {}),
       relationsWithErrors: worst(failing).map((c) => relation(graph, c)),
-      deepestServicesWithErrors: deepestProblems(graph, limits).slice(0, MAX_RELATIONS).map(nameOf),
       slowestRelations: [...graph.calls]
         .sort((a, b) => (b.p95 ?? 0) - (a.p95 ?? 0))
         .slice(0, 10)

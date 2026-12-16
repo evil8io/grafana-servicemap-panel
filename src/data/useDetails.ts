@@ -3,15 +3,16 @@ import { DataFrame, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
 import { Exception, groupExceptions, servicesOf } from '../model/exceptions';
 import { Row } from '../model/graph';
-import { jobOf, LOGS_APP } from '../model/links';
+import { jobOf, logLabels, LOGS_APP, logql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
 import { both, identitySelectors, latency, sumRate } from '../model/promql';
-import { causeText, errorCauses } from '../model/spanMetrics';
+import { causeText, errorCauses, errorsByVersion } from '../model/spanMetrics';
 import { Service } from '../types';
 import { anySpan, Attributes, attributesOf } from '../model/traceql';
 import {
   errorText,
   hasApp,
+  hasLogs,
   labelNames,
   logLabelNames,
   query,
@@ -27,6 +28,10 @@ export interface Graphs {
   rate: DataFrame[];
   errors: DataFrame[];
   p95: DataFrame[];
+  /** The latency that the caller measures. */
+  callerP95: DataFrame[];
+  /** The share of errors of each version. It is empty when the service has one version. */
+  versions: DataFrame[];
 }
 export interface Cause {
   text: string;
@@ -73,16 +78,40 @@ export function graphQueries(metadata: Metadata, own: string[], virtual: boolean
   };
 }
 
-export function useGraphs(source: Source, range: TimeRange, metadata: Metadata, own: string[], virtual: boolean) {
+export function useGraphs(
+  source: Source,
+  range: TimeRange,
+  metadata: Metadata,
+  own: string[],
+  virtual: boolean,
+  more: { caller?: boolean; service?: Service } = {}
+) {
   const { p95, ...exprs } = graphQueries(metadata, own, virtual);
-  return useAsync<Graphs>(JSON.stringify([source, exprs, p95, range.from.valueOf(), range.to.valueOf()]), async () => {
+  const times: Record<string, string> = { p95 };
+  if (more.caller && !virtual) {
+    times.callerP95 = graphQueries(metadata, own, true).p95;
+  }
+  const byVersion =
+    more.service?.kind === 'service' && metadata.spans
+      ? errorsByVersion(metadata.spans, metadata.spanNames, more.service.name, more.service.identities[0].labels)
+      : '';
+  const key = JSON.stringify([source, exprs, times, byVersion, range.from.valueOf(), range.to.valueOf()]);
+  return useAsync<Graphs>(key, async () => {
     const points = { points: 120 };
+    const none = (): Record<string, DataFrame[]> => ({});
     // The other graphs are also useful when the data source does not support the latency query.
-    const [counts, times] = await Promise.all([
+    const [counts, latencies, versions] = await Promise.all([
       query(source, range, exprs, points),
-      query(source, range, { p95 }, points).catch(() => ({ p95: [] })),
+      query(source, range, times, points).catch(none),
+      byVersion ? query(source, range, { versions: byVersion }, points).catch(none) : none(),
     ]);
-    return { ...counts, ...times };
+    const list = versions.versions ?? [];
+    return {
+      ...counts,
+      p95: latencies.p95 ?? [],
+      callerP95: latencies.callerP95 ?? [],
+      versions: list.length > 1 ? list : [],
+    };
   });
 }
 
@@ -233,10 +262,30 @@ export interface Logs {
   /** Without the app Logs Drilldown, the link opens Explore. */
   drilldown: boolean;
 }
-export function useLogs(logs: Source | undefined, range: TimeRange): Logs | undefined {
-  const { value } = useAsync(JSON.stringify([logs, range.from.valueOf(), range.to.valueOf()]), async () => {
-    const [names, drilldown] = logs ? await Promise.all([logLabelNames(logs, range), hasApp(LOGS_APP)]) : [[], false];
-    return { names: namesOf(names), drilldown };
+export interface ServiceLogs extends Logs {
+  labels: Array<[string, string]>;
+  /** The number of log lines with the level "error" or a higher level. It is undefined when Loki did not answer. */
+  errors?: number;
+}
+
+/** The value is undefined when the logs of the service are not in Loki. */
+export function useLogs(logs: Source | undefined, range: TimeRange, service: Service): ServiceLogs | undefined {
+  const key = JSON.stringify([logs, service.id, range.from.valueOf(), range.to.valueOf()]);
+  const { value } = useAsync<ServiceLogs | undefined>(key, async () => {
+    if (!logs || service.kind !== 'service') {
+      return undefined;
+    }
+    const names = namesOf(await logLabelNames(logs, range));
+    const labels = logLabels(names, service);
+    if (!labels || !(await hasLogs(logs, range, logql(names, labels)))) {
+      return undefined;
+    }
+    const errors = `sum(count_over_time(${logql(names, labels)} | detected_level=~"error|critical|fatal" [${rangeSeconds(range)}s]))`;
+    const [drilldown, result] = await Promise.all([
+      hasApp(LOGS_APP),
+      query(logs, range, { errors }, undefined, { queryType: 'instant' }).catch(() => undefined),
+    ]);
+    return { names, labels, drilldown, errors: result && Number(toRows(result.errors)[0]?.value ?? 0) };
   });
   return value;
 }
