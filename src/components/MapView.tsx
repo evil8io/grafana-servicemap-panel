@@ -8,6 +8,7 @@ import {
   Edge,
   MiniMap,
   Node,
+  Position,
   ReactFlow,
   ViewportStore,
   useReactFlow,
@@ -24,6 +25,15 @@ import { Legend } from './Legend';
 import { problemColor } from './theme';
 import { Hover, Tip } from './Tip';
 
+/**
+ * Without these positions, React Flow measures the ends of the lines in the page after each refresh. A browser does not
+ * measure in a tab in the background, so the lines would be missing. The lines have their own routes from the layout, so
+ * the positions do not matter.
+ */
+const HANDLES: Node['handles'] = [
+  { type: 'target', position: Position.Left, x: 0, y: 0 },
+  { type: 'source', position: Position.Right, x: 0, y: 0 },
+];
 const nodeTypes = { card: Card, plane: Plane, title: PlaneTitle };
 const edgeTypes = { line: Line };
 // Below this zoom, also the large names of the cards are too small to read. The overview map shows the other cards.
@@ -369,7 +379,7 @@ export function MapView(props: Props) {
           selected: card.id === selectedCard,
           found: !!wanted?.has(card.id),
         };
-        return { ...common(card.id), type: 'card', data, zIndex: 10 };
+        return { ...common(card.id), type: 'card', data, zIndex: 10, handles: HANDLES };
       });
     return [...planes, ...cards];
   }, [placed, hoveredCard, hits, searchOnly, selectedCard, focused, logos, limits, onToggle]);
