@@ -143,7 +143,8 @@ jobs:
 
       - name: Start Grafana
         run: |
-          docker compose pull
+          # Docker Hub sometimes rejects the login of the runner.
+          for attempt in 1 2 3; do docker compose pull && break; sleep $((attempt * 20)); done
           ANONYMOUS_AUTH_ENABLED=false DEVELOPMENT=false GRAFANA_VERSION=${{ matrix.GRAFANA_IMAGE.VERSION }} GRAFANA_IMAGE=${{ matrix.GRAFANA_IMAGE.NAME }} docker compose up -d
 
       - name: Wait for grafana server

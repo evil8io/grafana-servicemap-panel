@@ -1,7 +1,8 @@
 import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
-import { GrafanaTheme2 } from '@grafana/data';
+import { dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
 import { Column, Icon, InteractiveTable, ScrollContainer, useStyles2, useTheme2 } from '@grafana/ui';
+import { summarize } from '../model/events';
 import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
 import { Marks, Service, ServiceGraph } from '../types';
 import { ICONS, originText } from './Elements';
@@ -29,12 +30,13 @@ interface Props {
   marks: Map<string, Marks>;
   limits: Limits;
   selected?: string;
+  timeZone: string;
   width: number;
   height: number;
   onSelect: (id: string) => void;
 }
 
-export function ListView({ graph, marks, limits, selected, width, height, onSelect }: Props) {
+export function ListView({ graph, marks, limits, selected, timeZone, width, height, onSelect }: Props) {
   const s = useStyles2(styles);
   const theme = useTheme2();
   const data = useMemo<Row[]>(
@@ -126,22 +128,25 @@ export function ListView({ graph, marks, limits, selected, width, height, onSele
         header: 'Events',
         cell: ({ row: { original: r } }) => (
           <span className={s.state}>
-            {(r.marks.events ?? []).slice(-2).map((e, i) => (
-              <span key={i} title={e.text}>
-                <Icon name={EVENT_ICON[e.kind]} style={{ color: eventColor(theme, e.kind) }} />{' '}
-                {e.kind === 'version' ? e.text : e.kind === 'oom' ? 'Out of memory' : 'Restart'}
+            {summarize(r.marks.events ?? []).map(({ kind, text, last }) => (
+              <span
+                key={kind}
+                title={`Last: ${dateTimeFormat(last.time, { format: 'MM-DD HH:mm', timeZone })}, ${last.text}`}
+              >
+                <Icon name={EVENT_ICON[kind]} style={{ color: eventColor(theme, kind) }} /> {text}
               </span>
             ))}
-            {(r.marks.alerts ?? []).slice(0, 2).map((a) => (
-              <span key={a.name}>
-                <Icon name="bell" style={{ color: problemText(theme, 3) }} /> {a.name}
+            {!!r.marks.alerts?.length && (
+              <span title={r.marks.alerts.map((a) => a.name).join(', ')}>
+                <Icon name="bell" style={{ color: problemText(theme, 3) }} /> {r.marks.alerts[0].name}
+                {r.marks.alerts.length > 1 && ` (+${r.marks.alerts.length - 1})`}
               </span>
-            ))}
+            )}
           </span>
         ),
       },
     ],
-    [limits, onSelect, s, selected, theme]
+    [limits, onSelect, s, selected, theme, timeZone]
   );
   const sort = useMemo(() => [{ id: 'level', desc: true }], []);
   return (

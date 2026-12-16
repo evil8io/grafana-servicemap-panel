@@ -360,6 +360,7 @@ function ServiceMap({
             marks={marks}
             limits={limits}
             selected={service?.id}
+            timeZone={timeZone}
             width={width - side}
             height={mapHeight}
             onSelect={selectService}

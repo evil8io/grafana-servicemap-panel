@@ -57,3 +57,17 @@ export function restartEvents(restarts: Series[], oom: Series[]): ServiceEvent[]
 /** The rows of another cluster can have the same pod name. */
 export const inSameGroup = (row: Record<string, unknown>, own: Record<string, string>) =>
   Object.entries(own).every(([name, value]) => !value || !row[name] || row[name] === value);
+
+/** One entry for each type of event, because a service can restart many times. The events are in the order of their time. */
+export function summarize(events: ServiceEvent[]): Array<{ kind: EventKind; text: string; last: ServiceEvent }> {
+  return (['version', 'oom', 'restart'] as const).flatMap((kind) => {
+    const own = events.filter((e) => e.kind === kind);
+    const last = own.at(-1);
+    if (!last) {
+      return [];
+    }
+    const name = kind === 'version' ? last.text : kind === 'oom' ? 'Out of memory' : 'Restart';
+    const more = own.length === 1 ? '' : kind === 'version' ? ` (+${own.length - 1})` : ` ×${own.length}`;
+    return [{ kind, text: name + more, last }];
+  });
+}

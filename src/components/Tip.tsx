@@ -2,6 +2,7 @@ import React from 'react';
 import { css } from '@emotion/css';
 import { dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
 import { useStyles2, useTheme2 } from '@grafana/ui';
+import { summarize } from '../model/events';
 import { errorLevel, Limits, slowLevel } from '../model/graph';
 import { CardData, EdgeData, ServiceGraph, Stats, VisibleGraph } from '../types';
 import { latencyText, rateText, shareText, slowerText } from './format';
@@ -94,16 +95,14 @@ const fullName = (card: CardData | undefined, graph: ServiceGraph) =>
   card?.kind === 'group' && card.parent ? `${graph.groups.get(card.parent)?.title} / ${card.title}` : card?.title;
 
 function markTexts({ marks, kind }: CardData): string[] {
-  const events = marks.events ?? [];
   return [
     marks.origin
       ? `The ${marks.origin.kind === 'errors' ? 'errors likely start' : 'slowdown likely starts'} ${kind === 'group' ? 'in this group' : 'here'}`
       : '',
     marks.entry ? `${rateText(marks.entry)} from clients without spans` : '',
-    ...events
-      .slice(-3)
-      .map((e) => (e.kind === 'version' ? `${e.text} since ${dateTimeFormat(e.time, { format: 'HH:mm' })}` : e.text)),
-    events.length > 3 ? `${events.length - 3} more events` : '',
+    ...summarize(marks.events ?? []).map(
+      ({ text, last }) => `${text}, last at ${dateTimeFormat(last.time, { format: 'HH:mm' })}`
+    ),
     ...(marks.alerts ?? []).slice(0, 3).map((a) => `Alert: ${a.name}`),
     marks.context ? 'Not a match, but it calls one or is called by one' : '',
   ];

@@ -1,4 +1,4 @@
-import { inSameGroup, restartEvents, versionEvents } from './events';
+import { inSameGroup, restartEvents, ServiceEvent, summarize, versionEvents } from './events';
 
 const series = (labels: Record<string, string>, values: Array<number | null>) => ({
   labels,
@@ -37,5 +37,19 @@ describe('events', () => {
   it('keeps only the rows of the same group', () => {
     expect(inSameGroup({ k8s_cluster_name: 'eu' }, { k8s_cluster_name: 'eu', team: 'a' })).toBe(true);
     expect(inSameGroup({ k8s_cluster_name: 'us' }, { k8s_cluster_name: 'eu' })).toBe(false);
+  });
+});
+
+describe('summarize', () => {
+  it('shows each type of event once', () => {
+    const event = (time: number, kind: ServiceEvent['kind'], text: string = kind) => ({ time, kind, text });
+    const list = [
+      event(1, 'restart'),
+      event(2, 'version', 'Version 1'),
+      event(3, 'restart'),
+      event(4, 'version', 'Version 2'),
+    ];
+    expect(summarize(list).map((e) => e.text)).toEqual(['Version 2 (+1)', 'Restart ×2']);
+    expect(summarize([event(1, 'oom')]).map((e) => e.text)).toEqual(['Out of memory']);
   });
 });
