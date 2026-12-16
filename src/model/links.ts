@@ -38,6 +38,15 @@ export function logsDrilldownUrl(
 export const logql = (names: Names, labels: Array<[string, string]>) =>
   `{${labels.map(([name, value]) => `${label(names, name)}=${JSON.stringify(value)}`).join(', ')}}`;
 
+/**
+ * The logs of all services in a trace. Loki needs the names of the services to find the logs fast. Tempo removes the zeros
+ * at the start of a trace ID.
+ */
+export const traceLogql = (names: Names, services: string[], traceId: string) =>
+  `{${label(names, 'service_name')}=~${JSON.stringify(
+    services.map((s) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|')
+  )}} | trace_id=~${JSON.stringify(`0*${traceId}`)}`;
+
 export function exploreUrl(
   subUrl: string,
   source: { uid: string; type: string },

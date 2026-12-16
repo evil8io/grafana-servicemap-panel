@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { DataFrame, TimeRange } from '@grafana/data';
+import { DataFrame, dateTime, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
-import { Exception, groupExceptions, servicesOf } from '../model/exceptions';
+import { Exception, groupExceptions, servicesOf, TraceInfo } from '../model/exceptions';
 import { Row } from '../model/graph';
-import { jobOf, logLabels, LOGS_APP, logql } from '../model/links';
+import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
 import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
 import { groupSlow, SlowOperation } from '../model/slow';
@@ -372,6 +372,37 @@ export function useLogs(logs: Source | undefined, range: TimeRange, service: Ser
       query(logs, range, { errors }, undefined, { queryType: 'instant' }).catch(() => undefined),
     ]);
     return { names, labels, drilldown, errors: result && Number(toRows(result.errors)[0]?.value ?? 0) };
+  });
+  return value;
+}
+
+/** A trace is short, and the time of a log line can differ from the time of the span. */
+export const aroundTrace = (trace: TraceInfo): TimeRange => {
+  const [from, to] = [trace.time - 5 * 60000, trace.time + 10 * 60000].map((x) => dateTime(x));
+  return { from, to, raw: { from, to } };
+};
+
+/** The query for the logs of a trace and the number of its lines. The value is undefined without logs. */
+export function useTraceLogs(logs: Source | undefined, trace: TraceInfo) {
+  const { value } = useAsync(JSON.stringify(['trace logs', logs, trace]), async () => {
+    if (!logs || !trace.services.length) {
+      return undefined;
+    }
+    const range = aroundTrace(trace);
+    const names = namesOf(await logLabelNames(logs, range));
+    if (!names.has('service_name')) {
+      return undefined;
+    }
+    const expr = traceLogql(names, trace.services, trace.id);
+    const result = await query(
+      logs,
+      range,
+      { lines: `sum(count_over_time(${expr} [${rangeSeconds(range)}s]))` },
+      undefined,
+      { queryType: 'instant' }
+    );
+    const lines = Number(toRows(result.lines)[0]?.value ?? 0);
+    return lines ? { expr, lines } : undefined;
   });
   return value;
 }

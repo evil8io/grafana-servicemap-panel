@@ -148,6 +148,7 @@ If the alert also has `service_namespace` or a label that you group by, that lab
 
 - Loki needs the label `service_name`. Databases and hosts without traces have a link only if Loki has logs for their name.
 - The number of error logs uses the detected level of Loki.
+- "Trace logs" opens the logs of all services in one trace. It needs the trace ID as structured metadata (`trace_id`), which is the default for logs that Loki gets over OTLP.
 
 ## Links to your own tools
 

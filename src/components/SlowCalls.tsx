@@ -2,20 +2,24 @@ import React, { useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Button, Icon, LinkButton, useStyles2, useTheme2 } from '@grafana/ui';
+import { Source } from '../data/api';
 import { TimeShare } from '../data/useDetails';
 import { SlowOperation } from '../model/slow';
 import { timeText } from './format';
+import { TraceLogs } from './TraceLogs';
 
 const SHORT_LIST = 5;
 
 /** The slowest operations in the latest traces, as the exceptions for the errors. */
 export function SlowOperations({
   found: { value, error },
+  logs,
   limit,
   traceUrl,
   allUrl,
 }: {
   found: { value?: SlowOperation[]; error?: string };
+  logs?: Source;
   limit: number;
   traceUrl: (traceId: string) => string;
   allUrl: string;
@@ -51,9 +55,12 @@ export function SlowOperations({
                 </span>
               )}
             </span>
-            <LinkButton size="sm" variant="secondary" fill="text" href={traceUrl(x.traceId)} target="_blank">
-              Slowest trace
+          </div>
+          <div className={s.links}>
+            <LinkButton size="sm" variant="secondary" icon="search" href={traceUrl(x.traceId)} target="_blank">
+              Open slowest trace
             </LinkButton>
+            <TraceLogs logs={logs} trace={x.trace} />
           </div>
         </div>
       ))}
@@ -135,6 +142,7 @@ const styles = (theme: GrafanaTheme2) => ({
     fontSize: 11,
     color: theme.colors.text.secondary,
   }),
+  links: css({ display: 'flex', flexWrap: 'wrap', gap: theme.spacing(1), margin: theme.spacing(0.5, 0) }),
   facts: css({ flex: 1, color: theme.colors.text.secondary }),
   number: css({ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }),
   percent: css({ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }),

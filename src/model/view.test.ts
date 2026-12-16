@@ -1,6 +1,6 @@
 import { Service, ServiceMapOptions } from '../types';
 import { groupExceptions } from './exceptions';
-import { exploreUrl, logLabels, logql, logsDrilldownUrl, tracesDrilldownUrl } from './links';
+import { exploreUrl, logLabels, logql, logsDrilldownUrl, traceLogql, tracesDrilldownUrl } from './links';
 import { namesOf } from './names';
 import { attributesOf, exceptionQuery, relationQuery } from './traceql';
 import { defaultView, fromParam, toParam } from './urlState';
@@ -105,6 +105,12 @@ describe('links', () => {
     expect(url.pathname).toBe('/a/grafana-lokiexplore-app/explore/service/cart/logs');
     expect(url.searchParams.getAll('var-filters')).toEqual(['service_name|=|cart', 'service_namespace|=|a__gfp__b']);
     expect(logLabels(namesOf(['job']), cart)).toBeUndefined();
+  });
+
+  it('finds the logs of a trace', () => {
+    expect(traceLogql(namesOf(['service.name']), ['cart', 'a.b'], '1f')).toBe(
+      '{"service.name"=~"cart|a\\\\.b"} | trace_id=~"0*1f"'
+    );
   });
 
   it('opens the traces of a service with its attributes', () => {
