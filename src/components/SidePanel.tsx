@@ -154,7 +154,7 @@ function Values({
   const cells: Array<[string, (s: Stats) => string, string | undefined]> = [
     ['Throughput', (x) => rateText(x.rate), undefined],
     [
-      callerP95 === undefined ? 'p95 latency' : 'p95 of the callee',
+      callerP95 === undefined ? 'p95 latency' : 'p95 at the callee',
       latencyText,
       problemText(theme, slowLevel(stats, limits)),
     ],
@@ -176,7 +176,7 @@ function Values({
       </div>
       {typeof callerP95 === 'number' && (
         <div className={s.row}>
-          <span className={s.sub}>p95 that the caller measures</span>
+          <span className={s.sub}>p95 seen by the caller</span>
           <span className={s.number}>{timeText(callerP95)}</span>
         </div>
       )}
@@ -185,18 +185,41 @@ function Values({
 }
 
 /** What the map found out about the service. */
-function Findings({ service, marks, limits }: { service: Service; marks?: Marks; limits: Limits }) {
+function Findings({
+  service,
+  graph,
+  marks,
+  limits,
+}: {
+  service: Service;
+  graph: ServiceGraph;
+  marks?: Marks;
+  limits: Limits;
+}) {
   const s = useStyles2(styles);
   const theme = useTheme2();
   const level = levelOf(service, limits);
   const version = marks?.events?.filter((e) => e.kind === 'version').at(-1);
+  const loops = marks?.origin
+    ? graph.calls
+        .filter(
+          (c) =>
+            c.source === service.id &&
+            c.target !== service.id &&
+            levelOf(c, limits) > 1 &&
+            graph.calls.some((x) => x.source === c.target && x.target === service.id)
+        )
+        .map((c) => graph.services.get(c.target)!.name)
+    : [];
   const lines = [
-    marks?.origin?.kind === 'errors' ? 'The errors probably start here, not in a callee.' : '',
-    marks?.origin?.kind === 'latency' ? 'The high latency probably starts here, not in a callee.' : '',
-    slowLevel(service, limits)
-      ? `The latency is ${slowerText(service.change).replace('>', 'more than ').replace('×', ' times')} the earlier latency.`
+    marks?.origin?.kind === 'errors' ? 'The errors likely start here, not in a service it calls.' : '',
+    marks?.origin?.kind === 'latency' ? 'The slowdown likely starts here, not in a service it calls.' : '',
+    slowLevel(service, limits) ? `${slowerText(service.change).replace('>', 'More than ')} slower than before.` : '',
+    // A new version does not explain errors that were there before.
+    version && (service.change?.errors || slowLevel(service, limits))
+      ? `${version.text} was rolled out in this time range.`
       : '',
-    version ? `${version.text} is new in the time range.` : '',
+    loops.length ? `${loops.join(' and ')} and this service call each other, so problems can spread both ways.` : '',
   ].filter(Boolean);
   if (!lines.length && !marks?.alerts?.length) {
     return null;
@@ -339,7 +362,7 @@ function Exceptions({
             <span className={s.row}>
               <Icon name="angle-right" className="chevron" />
               <span className={s.wrap}>{x.type || 'Exception'}</span>
-              <span className={s.number} title="Spans in the latest 100 traces">
+              <span className={s.number} title="Number of spans in the latest 100 traces">
                 × {x.count}
               </span>
             </span>
@@ -538,7 +561,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
             size="sm"
             variant="secondary"
             icon="crosshair"
-            tooltip={`Shows the services of the namespace ${service.namespace}`}
+            tooltip={`Show only the services around the namespace ${service.namespace}`}
             onClick={() => c.onFocus(service.id, true)}
           >
             Focus namespace
@@ -555,11 +578,11 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         }
         limits={c.limits}
       />
-      <Findings service={service} marks={c.marks.get(service.id)} limits={c.limits} />
+      <Findings service={service} graph={c.graph} marks={c.marks.get(service.id)} limits={c.limits} />
       <Relations title="Callees" calls={callees} side="target" {...c} />
       <Relations title="Callers" calls={callers} side="source" {...c} />
       {causes.value && causes.value.length > 0 && (
-        <Section title="Most frequent errors">
+        <Section title="Top errors in this time range">
           {causes.value.map((x) => (
             <div key={x.text} className={s.row}>
               <span className={s.grow}>{x.text}</span>
@@ -659,7 +682,7 @@ function Relations({ title, calls, side, ...c }: Common & { title: string; calls
             <span className={s.grow}>
               {service.name}
               {loop && (
-                <span title="The two services call each other">
+                <span title="These services call each other">
                   {' '}
                   <Icon name="exchange-alt" size="xs" />
                 </span>
@@ -683,7 +706,7 @@ function Relations({ title, calls, side, ...c }: Common & { title: string; calls
         </Button>
       )}
       {own && side === 'target' && <div className={s.sub}>Calls itself: {rateText(own.rate)}</div>}
-      {!sorted.length && side === 'source' && <div className={s.sub}>Only the service itself</div>}
+      {!sorted.length && side === 'source' && <div className={s.sub}>Called only by itself</div>}
     </Section>
   );
 }
@@ -765,30 +788,54 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
 function RelationList({ edge, ...c }: Common & { edge: EdgeData }) {
   const s = useStyles2(styles);
   const theme = useTheme2();
+  const name = (id: string) => {
+    const group = c.graph.groups.get(id);
+    const parent = group?.parent ? `${c.graph.groups.get(group.parent)!.title} / ` : '';
+    return group ? `${parent}${group.title}` : c.graph.services.get(id)?.name;
+  };
   return (
     <>
-      <Header title={`${edge.calls.length} relations`} sub="Select a relation" onClose={() => c.onSelect(undefined)} />
+      <Header
+        title={`${name(edge.source)} → ${name(edge.target)}`}
+        sub={`${edge.calls.length} relations. Select one for details.`}
+        onClose={() => c.onSelect(undefined)}
+      />
       {[...edge.calls]
         .sort(
           (a, b) => levelOf(b, c.limits) - levelOf(a, c.limits) || b.failed - a.failed || (b.rate ?? 0) - (a.rate ?? 0)
         )
-        .map((call) => (
-          <button
-            key={`${call.source} ${call.target}`}
-            type="button"
-            className={s.button}
-            onClick={() => c.onSelect({ source: call.source, target: call.target })}
-          >
-            <span className={s.grow}>
-              {c.graph.services.get(call.source)?.name} → {c.graph.services.get(call.target)?.name}
-              <span className={s.place}>{placeOf(c.graph, c.graph.services.get(call.target)!)}</span>
-            </span>
-            <span className={s.number}>{rateText(call.rate)}</span>
-            <span className={s.share} style={{ color: problemText(theme, errorLevel(call, c.limits)) }}>
-              {shareText(call)}
-            </span>
-          </button>
-        ))}
+        .map((call) => {
+          const level = levelOf(call, c.limits);
+          const slow = slowLevel(call, c.limits);
+          return (
+            <button
+              key={`${call.source} ${call.target}`}
+              type="button"
+              className={s.button}
+              onClick={() => c.onSelect({ source: call.source, target: call.target })}
+            >
+              <Icon
+                name={PROBLEM_ICON[level] ?? 'arrow-right'}
+                size="sm"
+                style={{ color: problemColor(theme, level) }}
+              />
+              <span className={s.grow}>
+                {c.graph.services.get(call.source)?.name} → {c.graph.services.get(call.target)?.name}
+              </span>
+              <span className={s.numbers}>
+                <span>{rateText(call.rate)}</span>
+                <span>
+                  <span style={{ color: problemText(theme, slow) }}>
+                    {latencyText(call)}
+                    {slow > 0 && ` ▲ ${slowerText(call.change)}`}
+                  </span>
+                  {' · '}
+                  <span style={{ color: problemText(theme, errorLevel(call, c.limits)) }}>{shareText(call)}</span>
+                </span>
+              </span>
+            </button>
+          );
+        })}
     </>
   );
 }

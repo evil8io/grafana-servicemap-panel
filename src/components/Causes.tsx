@@ -28,7 +28,7 @@ export function Causes({ graph, origins, events, limits, timeZone, onSelect }: P
   const old = origins[0].isNew === false;
   return (
     <div className={s.bar} role="group" aria-label="Probable causes">
-      <span className={s.label}>{old ? 'No new problems. Errors as before:' : 'Look here first:'}</span>
+      <span className={s.label}>{old ? 'No new problems. Ongoing:' : 'Look here first:'}</span>
       {origins.map(({ service, kind }, i) => {
         const level = Math.max(2, levelOf(service, limits));
         const version = events

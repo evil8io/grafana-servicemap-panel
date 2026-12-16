@@ -167,6 +167,6 @@ The facts can contain exception messages and stack traces. Select "Without excep
 
 ## Large systems
 
-- A map with more services than "Maximum services with open groups" starts with closed groups.
+- Groups start closed if the map has many services. Change the limit with "Close groups above this number of services".
 - Use "Query filter" to read only a part of the metrics, for example `client_deployment_environment_name="prod"`.
-- The comparison and the values of the last 5 minutes each add queries. Set "Compare with" to "No comparison" and "Values" to "Average of the time range" to reduce the load on your metrics backend.
+- The comparison and the values of the last 5 minutes each add queries. "Automatic" compares with two periods. Set "Compare with" to "No comparison" and "Values" to "Average of the time range" to reduce the load on your metrics backend.

@@ -7,7 +7,8 @@ import { PREFIX } from '../model/promql';
 import { Compare, Direction, Filter, FocusDirection, Operator, Values, View } from '../types';
 
 const OPERATORS: Operator[] = ['=', '!=', '=~', '!~'];
-const COMPARE: Array<{ value: Compare; label: string }> = [
+const COMPARE: Array<{ value: Compare; label: string; description?: string }> = [
+  { value: 'auto', label: 'Automatic', description: 'The previous period and 1 day earlier' },
   { value: 'off', label: 'No comparison' },
   { value: 'previous', label: 'Previous period' },
   { value: '1h', label: '1 hour earlier' },
@@ -46,6 +47,8 @@ interface Props {
   onFind: () => void;
   onOpenAll: () => void;
   onCloseAll: () => void;
+  /** Opens the groups that contain a service with a problem. */
+  onOpenProblems: () => void;
 }
 
 export function Toolbar({
@@ -62,6 +65,7 @@ export function Toolbar({
   onFind,
   onOpenAll,
   onCloseAll,
+  onOpenProblems,
 }: Props) {
   const s = useStyles2(styles);
   const [adding, setAdding] = useState(false);
@@ -104,14 +108,18 @@ export function Toolbar({
           <Button variant="secondary" onClick={onCloseAll}>
             Close all
           </Button>
+          <Button variant="secondary" onClick={onOpenProblems}>
+            Open problems
+          </Button>
         </div>
       </Field>
       <Field label="Direction">
         <RadioButtonGroup<Direction>
           fullWidth
           options={[
-            { value: 'LR', label: 'Left to right' },
-            { value: 'TB', label: 'Top to bottom' },
+            { value: 'auto', label: 'Automatic' },
+            { value: 'LR', label: 'Right', description: 'Left to right' },
+            { value: 'TB', label: 'Down', description: 'Top to bottom' },
           ]}
           value={view.direction}
           onChange={(direction) => onChange({ direction })}
@@ -171,7 +179,7 @@ export function Toolbar({
         variant={view.onlyErrors ? 'primary' : 'secondary'}
         icon="exclamation-triangle"
         aria-pressed={view.onlyErrors}
-        tooltip="Shows only the calls with errors or with a higher latency than before"
+        tooltip="Show only calls with errors or calls that got slower"
         onClick={() => onChange({ onlyErrors: !view.onlyErrors })}
       >
         Only problems
@@ -198,7 +206,7 @@ export function Toolbar({
               size="sm"
               variant="secondary"
               fill="text"
-              tooltip="These services are near the focus, but they are not in the same traces"
+              tooltip="These services are close to the focus but never appear in the same traces"
               onClick={() => {
                 const { mixed, ...rest } = focus;
                 onChange({ focus: mixed ? rest : { ...rest, mixed: true } });
@@ -239,7 +247,7 @@ export function Toolbar({
           <Button
             variant={view.searchOnly ? 'primary' : 'secondary'}
             aria-pressed={view.searchOnly}
-            tooltip="Hides the services that do not match and do not call a match"
+            tooltip="Show only the matches and their direct callers and callees"
             onClick={() => onChange({ searchOnly: !view.searchOnly })}
           >
             Only matches
@@ -377,7 +385,7 @@ const styles = (theme: GrafanaTheme2) => ({
     top: 36,
     right: 0,
     zIndex: 25,
-    width: 340,
+    width: 420,
     maxWidth: '90vw',
     display: 'grid',
     gap: theme.spacing(1.5),

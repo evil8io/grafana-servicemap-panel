@@ -5,8 +5,8 @@ const NO_GROUPS: GroupState = { open: [], closed: [] };
 
 export const defaultView = (o: ServiceMapOptions): View => ({
   groupBy: (o.groupBy ?? []).filter(Boolean).map(normal),
-  direction: o.direction,
-  compare: o.compare ?? 'previous',
+  direction: o.direction ?? 'auto',
+  compare: o.compare ?? 'auto',
   values: o.values ?? 'recent',
   mode: 'map',
   filters: [],
@@ -43,10 +43,10 @@ export function fromParam(param: unknown, defaults: View): View {
   if (Array.isArray(raw.groupBy) && raw.groupBy.every(isText)) {
     view.groupBy = raw.groupBy.map(normal);
   }
-  if (raw.direction === 'LR' || raw.direction === 'TB') {
+  if (['auto', 'LR', 'TB'].includes(raw.direction)) {
     view.direction = raw.direction;
   }
-  if (['off', 'previous', '1h', '1d', '7d', 'version'].includes(raw.compare)) {
+  if (['auto', 'off', 'previous', '1h', '1d', '7d', 'version'].includes(raw.compare)) {
     view.compare = raw.compare;
   }
   if (Array.isArray(raw.filters)) {

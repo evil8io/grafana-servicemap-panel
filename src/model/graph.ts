@@ -331,6 +331,41 @@ export function withRecent(average: ServiceGraph, recent: ServiceGraph): Service
   };
 }
 
+/**
+ * The normal state of each service and each relation: the lowest share of errors and the lowest latency of the periods. A
+ * problem that is in one of the periods is then not normal. The seconds are the length of each period.
+ */
+export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }>): ServiceGraph {
+  const enough = (s: Stats, seconds: number) => (s.rate ?? 0) * seconds >= MIN_CALLS;
+  const best = <T extends Stats>(list: Array<{ s: T; seconds: number }>): T => {
+    const usable = list.filter(({ s, seconds }) => enough(s, seconds));
+    const all = (usable.length ? usable : list).map(({ s }) => s);
+    const share = Math.min(...all.map((s) => errorShare(s) ?? 0));
+    const times = all.flatMap((s) => (s.p95 === null ? [] : [s.p95]));
+    const [first] = all;
+    return {
+      ...first,
+      failed: ((first.rate ?? 0) * share) / 100,
+      p95: times.length ? Math.min(...times) : null,
+      long: !times.length && all.some((s) => s.long),
+    };
+  };
+  const services = new Map<string, Array<{ s: Service; seconds: number }>>();
+  const calls = new Map<string, Array<{ s: Call; seconds: number }>>();
+  periods.forEach(({ graph, seconds }) => {
+    graph.services.forEach((s, id) => services.set(id, [...(services.get(id) ?? []), { s, seconds }]));
+    graph.calls.forEach((c) => {
+      const key = keyOf(c.source, c.target);
+      calls.set(key, [...(calls.get(key) ?? []), { s: c, seconds }]);
+    });
+  });
+  return {
+    groups: new Map(),
+    services: new Map([...services].map(([id, list]) => [id, best(list)])),
+    calls: [...calls.values()].map(best),
+  };
+}
+
 /** With fewer calls, one call changes the share of errors or the latency too much. */
 const MIN_FAILED = 3;
 const MIN_CALLS = 10;

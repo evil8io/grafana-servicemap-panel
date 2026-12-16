@@ -43,7 +43,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addSelect({
       path: 'spanSource',
       name: 'Span metrics',
-      description: 'The source of the error causes',
+      description: 'Used for the top errors of a service',
       category: metrics,
       defaultValue: 'auto',
       settings: {
@@ -77,9 +77,10 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       path: 'direction',
       name: 'Direction',
       category: map,
-      defaultValue: 'LR',
+      defaultValue: 'auto',
       settings: {
         options: [
+          { value: 'auto', label: 'Automatic' },
           { value: 'LR', label: 'Left to right' },
           { value: 'TB', label: 'Top to bottom' },
         ],
@@ -87,8 +88,8 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     })
     .addNumberInput({
       path: 'collapseAbove',
-      name: 'Maximum services with open groups',
-      description: 'A map with more services starts with closed groups.',
+      name: 'Close groups above this number of services',
+      description: 'Groups start closed if the map has more services than this',
       category: map,
       defaultValue: 25,
       settings: { min: 0, integer: true },
@@ -96,11 +97,12 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addSelect({
       path: 'compare',
       name: 'Compare with',
-      description: 'The map marks services with more errors or a higher latency than in this period.',
+      description: 'Highlights services that fail more often or got slower since this period',
       category: values,
-      defaultValue: 'previous',
+      defaultValue: 'auto',
       settings: {
         options: [
+          { value: 'auto', label: 'Automatic', description: 'The previous period and 1 day earlier' },
           { value: 'off', label: 'No comparison' },
           { value: 'previous', label: 'Previous period' },
           { value: '1h', label: '1 hour earlier' },
@@ -113,7 +115,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addRadio({
       path: 'values',
       name: 'Values',
-      description: 'The last minutes show the current state. The average of the time range is in the details.',
+      description: 'The last 5 minutes show what is happening now. The side panel also shows the average.',
       category: values,
       defaultValue: 'recent',
       settings: {
@@ -126,7 +128,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addNumberInput({
       path: 'warningLatency',
       name: 'Latency, orange from',
-      description: 'Times the latency of the earlier period',
+      description: 'Factor compared with the earlier latency, for example 1.5',
       category: values,
       defaultValue: 1.5,
       settings: { min: 1 },
@@ -135,7 +137,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addNumberInput({
       path: 'criticalLatency',
       name: 'Latency, red from',
-      description: 'Times the latency of the earlier period',
+      description: 'Factor compared with the earlier latency, for example 1.5',
       category: values,
       defaultValue: 3,
       settings: { min: 1 },
@@ -157,7 +159,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addNumberInput({
       path: 'ignoreLongerThan',
       name: 'Ignore calls longer than',
-      description: 'Seconds. It applies only to the latency. 0 does not ignore calls.',
+      description: 'In seconds. Applies to latency only. 0 includes all calls.',
       category: values,
       defaultValue: 60,
       settings: { min: 0 },
@@ -199,7 +201,8 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addStringArray({
       path: 'peerAttributes',
       name: 'Peer attributes',
-      description: 'The span attributes with the name of a database or an external host, as in the Tempo configuration',
+      description:
+        'Span attributes that contain the name of a database or external host. Use the same list as in Tempo.',
       category: details,
       defaultValue: ['peer.service', 'db.name', 'db.namespace', 'db.system', 'db.system.name', 'server.address'],
       showIf: (o) => !!o.traceDataSource,
@@ -207,7 +210,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addStringArray({
       path: 'firstLabels',
       name: 'First labels',
-      description: 'Labels at the top of the list in the details of a service',
+      description: 'Labels to show first in the side panel',
       category: details,
       defaultValue: [],
     })
@@ -215,7 +218,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       path: 'assistant',
       name: 'Explain with AI',
       description:
-        'Sends the facts of the panel to the Grafana Assistant. They can contain exception messages and stack traces.',
+        'Adds a button that sends the data on screen to Grafana Assistant. This can include exception messages and stack traces.',
       category: details,
       defaultValue: 'on',
       settings: {

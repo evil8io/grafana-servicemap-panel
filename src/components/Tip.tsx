@@ -3,7 +3,7 @@ import { css } from '@emotion/css';
 import { dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
 import { useStyles2, useTheme2 } from '@grafana/ui';
 import { errorLevel, Limits, slowLevel } from '../model/graph';
-import { CardData, EdgeData, Stats, VisibleGraph } from '../types';
+import { CardData, EdgeData, ServiceGraph, Stats, VisibleGraph } from '../types';
 import { latencyText, rateText, shareText, slowerText } from './format';
 import { KIND_TEXT } from './SidePanel';
 import { problemText } from './theme';
@@ -19,12 +19,14 @@ type LineOfTip = { name: string; value: string; average?: string; before?: strin
 export function Tip({
   hover,
   visible,
+  graph,
   limits,
   width,
   height,
 }: {
   hover: Hover;
   visible: VisibleGraph;
+  graph: ServiceGraph;
   limits: Limits;
   width: number;
   height: number;
@@ -39,12 +41,12 @@ export function Tip({
   const lines = card ? cardLines(card, limits) : edgeLines(edge!, limits);
   const title = card
     ? card.title
-    : `${visible.cards.get(edge!.source)?.title} → ${visible.cards.get(edge!.target)?.title}`;
+    : [edge!.source, edge!.target].map((id) => fullName(visible.cards.get(id), graph)).join(' → ');
   const change = (card ?? edge)!.change;
   const sub = [
     card?.kind === 'group' ? `Click to open the group` : card ? (KIND_TEXT[card.kind as 'host'] ?? card.subtitle) : '',
-    change?.isNew ? 'New since the earlier period' : '',
-    (change?.slower ?? 1) > 1 ? `${slowerText(change)} the earlier latency` : '',
+    change?.isNew ? 'New since the previous period' : '',
+    (change?.slower ?? 1) > 1 ? `${slowerText(change)} slower than before` : '',
     ...(card ? markTexts(card) : []),
   ].filter(Boolean);
   const before = lines.some((l) => l.before);
@@ -87,11 +89,15 @@ export function Tip({
   );
 }
 
+/** A closed group with its outer group, because two clusters can have the same namespaces. */
+const fullName = (card: CardData | undefined, graph: ServiceGraph) =>
+  card?.kind === 'group' && card.parent ? `${graph.groups.get(card.parent)?.title} / ${card.title}` : card?.title;
+
 function markTexts({ marks, kind }: CardData): string[] {
   const events = marks.events ?? [];
   return [
     marks.origin
-      ? `The ${marks.origin.kind === 'errors' ? 'errors' : 'high latency'} probably start ${kind === 'group' ? 'in this group' : 'here'}`
+      ? `The ${marks.origin.kind === 'errors' ? 'errors likely start' : 'slowdown likely starts'} ${kind === 'group' ? 'in this group' : 'here'}`
       : '',
     marks.entry ? `${rateText(marks.entry)} from clients without spans` : '',
     ...events
@@ -99,7 +105,7 @@ function markTexts({ marks, kind }: CardData): string[] {
       .map((e) => (e.kind === 'version' ? `${e.text} since ${dateTimeFormat(e.time, { format: 'HH:mm' })}` : e.text)),
     events.length > 3 ? `${events.length - 3} more events` : '',
     ...(marks.alerts ?? []).slice(0, 3).map((a) => `Alert: ${a.name}`),
-    marks.context ? 'Does not match the filters. Its values count only the calls on the map.' : '',
+    marks.context ? 'Not a match, but it calls one or is called by one' : '',
   ];
 }
 
@@ -117,7 +123,7 @@ function cardLines(c: CardData, limits: Limits): LineOfTip[] {
     return [
       { name: c.words[0].toUpperCase() + c.words.slice(1), value: String(c.size) },
       { name: 'With errors', value: String(c.failing), level: c.failing ? c.level : 0 },
-      { name: 'Slower', value: String(c.slow), level: c.slow ? c.level : 0 },
+      { name: 'Slower than before', value: String(c.slow), level: c.slow ? c.level : 0 },
       { name: 'Incoming', value: rateText(c.rate) },
       { name: 'Outgoing', value: rateText(c.out) },
     ];

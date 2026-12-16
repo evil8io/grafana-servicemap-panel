@@ -31,12 +31,12 @@ export function Legend({ limits, onClose }: { limits: Limits; onClose: () => voi
   const rows = [
     problem(3),
     problem(2),
-    icon('arrow-up', 'More errors or a higher latency than in the earlier period'),
-    icon(EVENT_ICON.version, 'New version in the time range', eventColor(theme, 'version')),
+    icon('arrow-up', 'More errors or slower than before'),
+    icon(EVENT_ICON.version, 'New version in this time range', eventColor(theme, 'version')),
     icon(EVENT_ICON.restart, 'Container restart', eventColor(theme, 'restart')),
     icon(EVENT_ICON.oom, 'Out-of-memory restart', eventColor(theme, 'oom')),
     icon('bell', 'Firing alert', problemText(theme, 3)),
-    icon('user', 'Calls from clients without spans, for example browsers'),
+    icon('user', 'Calls from clients that do not send traces, such as browsers'),
   ];
   return (
     <div className={s.legend} role="dialog" aria-label="Legend">
@@ -54,11 +54,15 @@ export function Legend({ limits, onClose }: { limits: Limits; onClose: () => voi
           ))}
         </tbody>
       </table>
+      <p>Errors that did not at least double count one level lower. The wider a line, the more calls.</p>
       <p>
-        Errors that did not at least double since the earlier period count one level less. &quot;Errors start here&quot;
-        marks a service with a problem that does not call another service with a problem.
+        &quot;Errors start here&quot; and &quot;Slowdown starts here&quot; mark a service that has a problem while the
+        services it calls do not. &quot;Inside&quot; means a service in the closed group.
       </p>
-      <p>A wider line has more calls. A dashed card is a neighbour of the services that match the filters.</p>
+      <p>
+        Cards with a dashed border do not send traces. Faded cards do not match your filters, but they call a match or
+        are called by one.
+      </p>
     </div>
   );
 }

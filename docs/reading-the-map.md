@@ -2,15 +2,15 @@
 
 ## Colors and marks
 
-| You see                               | Meaning                                                             |
-| ------------------------------------- | ------------------------------------------------------------------- |
-| Red border and circle                 | At least 5 % errors, or at least 3 times slower than before         |
-| Orange border, triangle, dashed line  | At least 1 % errors, or at least 1.5 times slower than before       |
-| "Errors start here", "Slow from here" | This service has the problem and no service that it calls has it    |
-| Arrow up                              | More errors or a higher latency than before                         |
-| Tag, circle of arrows, flame, bell    | New version, container restart, out-of-memory restart, firing alert |
-| Person                                | Calls from clients that do not send traces, such as browsers        |
-| Wide line                             | More calls                                                          |
+| You see                                     | Meaning                                                             |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| Red border and circle                       | At least 5 % errors, or at least 3 times slower than before         |
+| Orange border, triangle, dashed line        | At least 1 % errors, or at least 1.5 times slower than before       |
+| "Errors start here", "Slowdown starts here" | This service has the problem and no service that it calls has it    |
+| Arrow up                                    | More errors or a higher latency than before                         |
+| Tag, circle of arrows, flame, bell          | New version, container restart, out-of-memory restart, firing alert |
+| Person                                      | Calls from clients that do not send traces, such as browsers        |
+| Wide line                                   | More calls                                                          |
 
 You can change the limits in the panel options. The question mark on the map opens this legend.
 
@@ -18,11 +18,11 @@ You can change the limits in the panel options. The question mark on the map ope
 
 Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over.
 
-By default, the earlier period is the period directly before the time range. Errors count one level less if they did not at least double, with at least 1 percentage point more. So a service that always has 8 % errors is orange and not red.
+By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, with at least 1 percentage point more. So a service that always has 8 % errors is orange and not red.
 
-If a problem started a long time ago, the previous period contains it too. Compare with "1 day earlier" or "Before the last new version" instead.
+If there is no data from one day earlier, the map uses the start of your data instead. The text at the bottom of the map shows the comparison.
 
-If the previous period does not contain data, the map compares with the start of the time range.
+After an incident of more than a day, compare with "1 week earlier". "Before the last new version" uses the last new version of any service. Focus on a service to use its own last version.
 
 ## Probable causes
 
@@ -39,7 +39,7 @@ This is a starting point and not a proof. The panel only knows the services in y
 
 ## Filters
 
-Filters and "Only matches" follow the same rule: the map keeps the services that match and their direct callers and callees. Neighbors that do not match have a lighter, dashed card. "Only problems" keeps the calls with a problem and the services on both ends. The text at the bottom of the map shows how many services are visible.
+Filters and "Only matches" follow the same rule: the map keeps the services that match and their direct callers and callees. Neighbors that do not match have a lighter card. "Only problems" keeps the calls with a problem and the services on both ends. The text at the bottom of the map shows how many services are visible.
 
 With a label filter, the values count only the calls that match the filter.
 

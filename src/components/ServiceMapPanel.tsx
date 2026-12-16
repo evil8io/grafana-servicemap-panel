@@ -8,7 +8,7 @@ import { findSource } from '../data/api';
 import { useSameTraces } from '../data/useDetails';
 import { useMarks } from '../data/useMarks';
 import { recentSeconds, useServiceMap } from '../data/useServiceMap';
-import { buildVisibleGraph, groupStates, problemOrigins, toggleGroup } from '../model/graph';
+import { buildVisibleGraph, groupStates, hasProblem, problemOrigins, toggleGroup } from '../model/graph';
 import { askAboutMap } from '../model/explain';
 import { matcherValue } from '../model/promql';
 import {
@@ -213,12 +213,22 @@ function ServiceMap({
     setToggled((old) => ({ anchor: path[path.length - 1], count: old.count + 1 }));
     setView({ groups, selected: { service: id } });
   };
+  const openProblems = () => {
+    const paths = [...(scoped?.services.values() ?? [])]
+      .filter((x) => hasProblem(x, limits))
+      .flatMap((x) => x.path.map((_, i) => x.path.slice(0, i + 1)));
+    const titles = paths.map((path) => path.map((id) => scoped!.groups.get(id)!.title));
+    const unique = [...new Map(titles.map((x) => [JSON.stringify(x), x])).values()];
+    setToggled((old) => ({ count: old.count + 1 }));
+    setView({ groups: { all: false, open: unique, closed: [] } });
+  };
   const toggleAll = (open: boolean) => {
     setToggled((old) => ({ count: old.count + 1 }));
     setView({ groups: { all: open, open: [], closed: [] } });
   };
   const change = (patch: Partial<View>) => {
-    if (patch.groupBy) {
+    if (patch.groupBy || 'focus' in patch || 'direction' in patch || 'onlyErrors' in patch || 'searchOnly' in patch) {
+      // The map shows all its services again, not the group that the user opened before.
       setToggled((old) => ({ count: old.count + 1 }));
     }
     // The identity of a service contains its groups, so it does not exist after a change of the groups.
@@ -261,12 +271,18 @@ function ServiceMap({
   return (
     <div
       className={s.panel}
+      // After a click on the map, the panel gets the Escape key.
+      tabIndex={-1}
       style={{ width, height }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && selected && !(e.target as HTMLElement).closest('input')) {
+        if (e.key === 'Escape' && (selected || focus) && !(e.target as HTMLElement).closest('input')) {
           e.stopPropagation();
           e.nativeEvent.stopImmediatePropagation();
-          setView({ selected: undefined });
+          if (selected) {
+            setView({ selected: undefined });
+          } else {
+            change({ focus: undefined });
+          }
         }
       }}
     >
@@ -308,6 +324,7 @@ function ServiceMap({
           onFind={() => map.current?.findNext()}
           onOpenAll={() => toggleAll(true)}
           onCloseAll={() => toggleAll(false)}
+          onOpenProblems={openProblems}
         />
         {graph && !error && (
           <Causes
@@ -320,7 +337,7 @@ function ServiceMap({
           />
         )}
         {(error || layoutError) && (
-          <Alert title="The service map has a problem" severity="error">
+          <Alert title="The service map could not be loaded" severity="error">
             {error || layoutError}
           </Alert>
         )}
@@ -392,7 +409,7 @@ function ServiceMap({
             onChangeTimeRange={onChangeTimeRange}
             onSelect={select}
             onFocus={(target, namespace) =>
-              setView({ focus: { id: target, steps: steps ?? 1, ...(namespace ? { namespace } : {}) }, search: '' })
+              change({ focus: { id: target, steps: steps ?? 1, ...(namespace ? { namespace } : {}) }, search: '' })
             }
           />
         )}
@@ -402,7 +419,7 @@ function ServiceMap({
 }
 
 const styles = (theme: GrafanaTheme2) => ({
-  panel: css({ position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden' }),
+  panel: css({ outline: 'none', position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden' }),
   body: css({ position: 'relative', display: 'flex' }),
   loading: css({ position: 'absolute', top: 0, left: 0, zIndex: 5 }),
   notice: css({ paddingBottom: theme.spacing(0.5), fontSize: 12, color: theme.colors.text.secondary }),

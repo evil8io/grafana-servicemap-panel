@@ -30,6 +30,7 @@ const MIN_FIT_ZOOM = 0.4;
 /** The zoom for a card that the search or the side panel selects. */
 const READ_ZOOM = 0.65;
 const MIN_OVERVIEW_WIDTH = 560;
+const STATUS_HEIGHT = 36;
 // Above this number of elements, React Flow draws only the visible part of the map.
 const MANY_ELEMENTS = 400;
 
@@ -63,7 +64,7 @@ interface Props {
   height: number;
   handle: React.Ref<MapHandle>;
   onToggle: (id: string, open: boolean) => void;
-  onSelect: (selection: Selection) => void;
+  onSelect: (selection: Selection | undefined) => void;
   onError: (message: string) => void;
 }
 
@@ -119,7 +120,8 @@ export function MapView(props: Props) {
   /** Shows the complete map. When the map is too large for the panel, shows the part around the card. */
   const fit = useCallback(
     (l: Layout, id?: string, minZoom = MIN_FIT_ZOOM) => {
-      const { width: w, height: h } = size.current;
+      const w = size.current.width;
+      const h = size.current.height - STATUS_HEIGHT;
       moved.current = false;
       const boxes = [...l.boxes.values()];
       const lines = [...l.routes.values()].flat();
@@ -199,7 +201,7 @@ export function MapView(props: Props) {
       return;
     }
     let current = true;
-    engine.current!.run(graph, visible, direction).then(
+    engine.current!.run(graph, visible, direction, size.current).then(
       (layout) => {
         if (current) {
           const move = last.current?.fitKey !== fitKey;
@@ -335,6 +337,7 @@ export function MapView(props: Props) {
         const data: PlaneProps = {
           id,
           title: g.title,
+          parent: g.parent ? placed.graph.groups.get(g.parent)?.title : undefined,
           label: g.label,
           size: count,
           nested: !!g.groups.length,
@@ -393,6 +396,7 @@ export function MapView(props: Props) {
           source: edge.source,
           target: edge.target,
           type: 'line',
+          ariaLabel: `${placed.visible.cards.get(edge.source)?.title} to ${placed.visible.cards.get(edge.target)?.title}`,
           data,
           zIndex: active ? 5 : edge.level,
           selectable: false,
@@ -500,6 +504,7 @@ export function MapView(props: Props) {
           const { source, target } = calls.length === 1 ? calls[0] : e;
           onSelect({ source, target });
         }}
+        onPaneClick={() => onSelect(undefined)}
         onMoveEnd={(event) => (moved.current = moved.current || !!event)}
         onNodeMouseEnter={(e, n) => n.type === 'card' && pointTo(e, { card: n.id })}
         onNodeMouseMove={(e, n) => n.type === 'card' && pointTo(e, { card: n.id })}
@@ -549,7 +554,16 @@ export function MapView(props: Props) {
       {!empty && <div className={s.status}>{status}</div>}
       {hint && <div className={s.hint}>Hold Ctrl and scroll to zoom. Drag to move the map.</div>}
       {legend && <Legend limits={limits} onClose={() => setLegend(false)} />}
-      {hover && placed && <Tip hover={hover} visible={placed.visible} limits={limits} width={width} height={height} />}
+      {hover && placed && (
+        <Tip
+          hover={hover}
+          visible={placed.visible}
+          graph={placed.graph}
+          limits={limits}
+          width={width}
+          height={height}
+        />
+      )}
     </div>
   );
 }

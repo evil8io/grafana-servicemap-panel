@@ -4,6 +4,7 @@ import {
   compareGraphs,
   groupStates,
   levelOf,
+  normalOf,
   NO_TABLES,
   problemOrigins,
   Row,
@@ -188,6 +189,19 @@ describe('compareGraphs', () => {
     const now = build(call(0.05), { failed: call(0.02), serverP95: call(2) });
     const change = compareGraphs(now, build(call(0.05), { serverP95: call(0.1) }), 60).calls[0].change;
     expect(change).toMatchObject({ errors: false, slower: 1 });
+  });
+
+  it('takes the best values of the earlier periods as normal', () => {
+    const period = (failed: number, p95: number, rate = 10) => ({
+      graph: build([row('shop/web', 'shop/cart', rate)], {
+        failed: [row('shop/web', 'shop/cart', failed)],
+        serverP95: [row('shop/web', 'shop/cart', p95)],
+      }),
+      seconds: 60,
+    });
+    expect(normalOf([period(4, 0.1), period(0.1, 3)]).calls).toMatchObject([{ rate: 10, failed: 0.1, p95: 0.1 }]);
+    // A period with a few calls does not show the normal state.
+    expect(normalOf([period(4, 3), period(0, 0.001, 0.01)]).calls).toMatchObject([{ failed: 4, p95: 3 }]);
   });
 
   it('shows the last minutes and keeps the average', () => {

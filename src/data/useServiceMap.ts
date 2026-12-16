@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { TimeRange } from '@grafana/data';
-import { buildServiceGraph, compareGraphs, NO_TABLES, Tables, withRecent } from '../model/graph';
+import { dateTime, TimeRange } from '@grafana/data';
+import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, Tables, withRecent } from '../model/graph';
 import { byJob } from '../model/marks';
 import { Names, namesOf } from '../model/names';
 import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
@@ -113,6 +113,7 @@ export const recentSeconds = (range: TimeRange) =>
   rangeSeconds(range) >= 2 * RECENT_SECONDS ? RECENT_SECONDS : undefined;
 
 export const COMPARE_TEXT: Record<Exclude<Compare, 'off'>, string> = {
+  auto: 'the previous period and 1 day earlier',
   previous: 'the previous period',
   '1h': '1 hour earlier',
   '1d': '1 day earlier',
@@ -120,22 +121,25 @@ export const COMPARE_TEXT: Record<Exclude<Compare, 'off'>, string> = {
   version: 'the time before the last new version',
 };
 
-const offsetOf = (compare: Exclude<Compare, 'off' | 'version'>, seconds: number) =>
-  compare === 'previous' ? `${seconds}s` : compare;
-
-/** The first part of the data in the time range, when it is clearly before the last minutes. */
-async function startOfData(source: Source, range: TimeRange, matchers: string[]): Promise<Window | undefined> {
-  const length = Math.max(RECENT_SECONDS, Math.round(rangeSeconds(range) / 20));
+const DAY = 86400;
+/** The first minutes of the data of the last day. New metrics do not have data of the day before. */
+async function startOfData(source: Source, range: TimeRange, matchers: string[]): Promise<Period | undefined> {
   const { total } = await query(
     source,
-    range,
+    { ...range, from: dateTime(range.to.valueOf() - DAY * 1000) },
     { total: sumRate('total', matchers, { range: `${RECENT_SECONDS}s` }) },
-    { points: 120 }
+    { points: DAY / RECENT_SECONDS }
   );
   const [series] = toSeries(total);
   const first = series?.times.find((_, i) => (series.values[i] ?? 0) > 0);
-  const offset = first === undefined ? 0 : Math.round((range.to.valueOf() - first) / 1000) - length;
-  return offset >= 2 * RECENT_SECONDS ? { range: `${length}s`, offset: `${offset}s` } : undefined;
+  const offset = first === undefined ? 0 : Math.round((range.to.valueOf() - first) / 1000) - RECENT_SECONDS;
+  return offset >= 2 * RECENT_SECONDS ? { seconds: RECENT_SECONDS, offset } : undefined;
+}
+
+interface Period {
+  seconds: number;
+  /** Seconds between the end of the period and the end of the time range. */
+  offset: number;
 }
 
 /** The last new version of the service in the focus, or of all services. */
@@ -204,38 +208,57 @@ export function useServiceMap(
       const matchers = selectors(loaded.names, filters, filter);
       const metadata: Metadata = { ...loaded, filter: matchers };
       const load = (window: Window) => loadTables(source, range, groupBy, matchers, window, metadata);
-      const before = (offset: string) => load({ range: `${seconds}s`, offset }).catch(() => undefined);
+      const before = async ({ seconds: length, offset }: Period) => {
+        const result = await load({ range: `${length}s`, offset: `${offset}s` }).catch(() => undefined);
+        return result?.tables.total.length
+          ? { graph: buildServiceGraph(result.tables, groupBy), seconds: length }
+          : undefined;
+      };
       const last = values === 'recent' ? recentSeconds(range) : undefined;
-      const [a, recent, earlier] = await Promise.all([
+      const previous: Period = { seconds, offset: seconds };
+      // An incident can be longer than the previous period, so the automatic comparison also uses the day before.
+      const fixed: Record<Compare, Period[]> = {
+        auto: seconds < DAY ? [previous, { seconds, offset: DAY }] : [previous],
+        previous: [previous],
+        '1h': [{ seconds, offset: 3600 }],
+        '1d': [{ seconds, offset: DAY }],
+        '7d': [{ seconds, offset: 7 * DAY }],
+        version: [],
+        off: [],
+      };
+      const [a, recent, ...earlier] = await Promise.all([
         load({ range: `${seconds}s` }),
         last ? load({ range: `${last}s` }).catch(() => undefined) : undefined,
-        compare === 'off' || compare === 'version' ? undefined : before(offsetOf(compare, seconds)),
+        ...fixed[compare].map(before),
       ]);
       const average = buildServiceGraph(a.tables, groupBy);
       const graph = recent ? withRecent(average, buildServiceGraph(recent.tables, groupBy)) : average;
-      let b = earlier;
+      let periods = earlier;
       let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
-      if (compare === 'previous' && !b?.tables.total.length && graph.calls.length) {
-        // The metrics start in the time range, or the metric store does not keep older data.
-        const start = await startOfData(source, range, matchers).catch(() => undefined);
-        b = start && (await load(start).catch(() => undefined));
-        comparedWith = 'the start of the time range';
-      }
       let noVersion = false;
+      if (compare === 'auto' && graph.calls.length && periods.some((p) => !p)) {
+        const start = await startOfData(source, range, matchers).catch(() => undefined);
+        periods = [periods[0], start && (await before(start))];
+        comparedWith = [periods[0] && 'the previous period', periods[1] && 'the start of the data']
+          .filter(Boolean)
+          .join(' and ');
+      }
       if (compare === 'version') {
         const version = await lastVersion(source, range, graph, focus).catch(() => undefined);
         // One minute of distance, because the calls at the time of the change belong to both versions.
-        b = version && (await before(`${Math.ceil((range.to.valueOf() - version.time) / 1000) + 60}s`));
+        const offset = version && Math.ceil((range.to.valueOf() - version.time) / 1000) + 60;
+        periods = [offset ? await before({ seconds, offset }) : undefined];
         noVersion = !version;
         comparedWith = version ? `the time before ${version.text.toLowerCase()} of ${version.service}` : '';
       }
-      const old = b && buildServiceGraph(b.tables, groupBy);
-      const missing = compare !== 'off' && !noVersion && !old?.calls.length && graph.calls.length > 0;
+      const found = periods.filter((p) => p !== undefined);
+      const old = found.length ? normalOf(found) : undefined;
+      const missing = compare !== 'off' && !noVersion && !old && graph.calls.length > 0;
       return {
         graph: old ? compareGraphs(graph, old, recent && last ? last : seconds) : graph,
         metadata,
         scope: JSON.stringify([groupBy, filters]),
-        comparedWith: old?.calls.length ? comparedWith : '',
+        comparedWith: old ? comparedWith : '',
         notices: [
           a.notice,
           noVersion ? 'The time range does not contain a new version, so the map does not show changes.' : '',

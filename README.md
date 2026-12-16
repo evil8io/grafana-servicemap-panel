@@ -8,7 +8,7 @@ See which services call each other, which one is failing, and where the problem 
 
 ## What you can do
 
-- **Find the cause.** The map marks the service where errors or slow calls start, next to new versions, restarts, and firing alerts.
+- **Find the cause.** "Look here first" names the services where errors or slowdowns start. Click one to see it on the map, with new versions, restarts, and firing alerts.
 - **See what changed.** Services that got slower or fail more often than before stand out. Errors that are normal for a service do not.
 - **Open the details.** Click a service or a line to see its graphs, errors, exceptions with stack traces, callers, and callees.
 - **Jump to traces and logs.** Every service and every call links to the matching traces and logs.

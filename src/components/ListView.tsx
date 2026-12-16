@@ -20,6 +20,10 @@ interface Row {
   errors: number;
 }
 
+/** The sort type "number" of the table ignores the minus sign, so a service without a value would not be the last one. */
+const byValue = (a: { original: Row }, b: { original: Row }, id: string) =>
+  (a.original[id as 'rate'] ?? 0) - (b.original[id as 'rate'] ?? 0) || 0;
+
 interface Props {
   graph: ServiceGraph;
   marks: Map<string, Marks>;
@@ -57,7 +61,7 @@ export function ListView({ graph, marks, limits, selected, width, height, onSele
       {
         id: 'level',
         header: 'State',
-        sortType: 'number',
+        sortType: byValue,
         sortDescFirst: true,
         disableGrow: true,
         cell: ({ row: { original: r } }) => {
@@ -89,14 +93,14 @@ export function ListView({ graph, marks, limits, selected, width, height, onSele
       {
         id: 'rate',
         header: 'Throughput',
-        sortType: 'number',
+        sortType: byValue,
         sortDescFirst: true,
         cell: ({ row: { original: r } }) => rateText(r.service.rate),
       },
       {
         id: 'p95',
         header: 'p95 latency',
-        sortType: 'number',
+        sortType: byValue,
         sortDescFirst: true,
         cell: ({ row: { original: r } }) => (
           <span style={{ color: problemText(theme, slowLevel(r.service, limits)) }}>
@@ -108,7 +112,7 @@ export function ListView({ graph, marks, limits, selected, width, height, onSele
       {
         id: 'errors',
         header: 'Errors',
-        sortType: 'number',
+        sortType: byValue,
         sortDescFirst: true,
         cell: ({ row: { original: r } }) => (
           <span style={{ color: problemText(theme, errorLevel(r.service, limits)) }}>
@@ -158,7 +162,10 @@ export function ListView({ graph, marks, limits, selected, width, height, onSele
 }
 
 const styles = (theme: GrafanaTheme2) => ({
-  table: css({ 'td, th': { whiteSpace: 'nowrap' } }),
+  table: css({
+    'td, th': { whiteSpace: 'nowrap' },
+    th: { position: 'sticky', top: 0, zIndex: 1, background: theme.colors.background.primary },
+  }),
   state: css({ display: 'inline-flex', alignItems: 'center', verticalAlign: 'middle', gap: theme.spacing(1) }),
   name: css({
     padding: 0,

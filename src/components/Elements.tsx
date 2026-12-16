@@ -44,13 +44,16 @@ export interface CardProps extends Record<string, unknown> {
 }
 
 export const originText = ({ kind, rank }: NonNullable<Marks['origin']>, group: boolean) =>
-  `${rank ? `${rank}. ` : ''}${kind === 'errors' ? 'Errors start' : 'Slow from'} ${group ? 'inside' : 'here'}`;
+  `${rank ? `${rank}. ` : ''}${kind === 'errors' ? 'Errors start' : 'Slowdown starts'} ${group ? 'inside' : 'here'}`;
 
 /** One icon for each type of event. The tooltip of the card contains the text. */
 function Badges({ card, far }: { card: CardData; far: boolean }) {
   const theme = useTheme2();
   const { events, alerts, entry } = card.marks;
-  const kinds = (['version', 'oom', 'restart'] as const).filter((k) => events?.some((e) => e.kind === k));
+  // A small card has space for one more icon next to the severity.
+  const kinds = (far ? (['version'] as const) : (['version', 'oom', 'restart'] as const)).filter((k) =>
+    events?.some((e) => e.kind === k)
+  );
   const size = far ? 'md' : 'sm';
   return (
     <>
@@ -58,7 +61,7 @@ function Badges({ card, far }: { card: CardData; far: boolean }) {
       {kinds.map((k) => (
         <Icon key={k} name={EVENT_ICON[k]} size={size} style={{ color: eventColor(theme, k) }} aria-label={k} />
       ))}
-      {!!alerts?.length && (
+      {!!alerts?.length && !far && (
         <Icon name="bell" size={size} style={{ color: problemText(theme, 3) }} aria-label="Firing alert" />
       )}
     </>
@@ -123,7 +126,7 @@ export const Card = memo(function Card({ data }: NodeProps) {
         />
       )}
       {far ? (
-        <span className={cx(s.far, card.title.length <= 12 && s.farShort)}>{card.title}</span>
+        <span className={s.far}>{card.title}</span>
       ) : (
         <span className={s.text}>
           <span className={s.title}>
@@ -182,6 +185,8 @@ export const Card = memo(function Card({ data }: NodeProps) {
 export interface PlaneProps extends Record<string, unknown> {
   id: string;
   title: string;
+  /** The outer group. Its own title can be outside of the visible part of the map. */
+  parent?: string;
   label: string;
   size: number;
   nested: boolean;
@@ -209,7 +214,10 @@ export const PlaneTitle = memo(function PlaneTitle({ data }: NodeProps) {
       aria-label={many ? `Close ${p.title}` : p.title}
     >
       {many && <Icon name="angle-down" size="sm" />}
-      <span className={s.planeTitle}>{p.title}</span>
+      <span className={s.planeTitle}>
+        {p.parent && <span className={s.count}>{p.parent} / </span>}
+        {p.title}
+      </span>
       {many && <span className={s.count}>{p.size}</span>}
     </button>
   );
@@ -241,6 +249,7 @@ function middle(points: Array<[number, number]>): { at: [number, number]; length
 
 export const Line = memo(function Line({ data }: EdgeProps) {
   const { edge, points, width, limits, active, selected, dim } = data as LineProps;
+  const far = useViewportStore(isFar);
   const theme = useTheme2();
   if (points.length < 2) {
     return null;
@@ -281,7 +290,8 @@ export const Line = memo(function Line({ data }: EdgeProps) {
     at: [mx, my],
     length: space,
   } = middle(points);
-  const marked = mark && space >= markWidth + 24;
+  // At a small zoom, the text is too small to read.
+  const marked = mark && !far && space >= markWidth + 24;
   return (
     <g opacity={dim ? 0.12 : 1}>
       {selected && (
@@ -336,7 +346,7 @@ const styles = (theme: GrafanaTheme2) => ({
   dim: css({ opacity: 0.3 }),
   found: css({ outline: `2px solid ${theme.colors.primary.border}`, outlineOffset: 1 }),
   problem: css({ borderWidth: 2, padding: '0 9px' }),
-  context: css({ opacity: 0.6, borderStyle: 'dashed' }),
+  context: css({ opacity: 0.55 }),
   // Grafana removes the outline of a button that has the focus of the browser.
   focused: css({ '&&, &&:focus': { outline: `2px solid ${theme.colors.primary.border}`, outlineOffset: 3 } }),
   // The colour of the border shows the severity, so the selection has its own outline and background.
@@ -373,7 +383,6 @@ const styles = (theme: GrafanaTheme2) => ({
     fontWeight: 500,
     lineHeight: '20px',
   }),
-  farShort: css({ fontSize: 24, lineHeight: '28px', WebkitLineClamp: 1 }),
   farIcons: css({ display: 'inline-flex', flexShrink: 0, gap: 4 }),
   handle: css({ opacity: 0, pointerEvents: 'none', minWidth: 0, minHeight: 0, width: 1, height: 1, border: 0 }),
   text: css({ flex: 1, minWidth: 0, lineHeight: 1.3 }),

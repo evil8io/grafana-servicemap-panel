@@ -1,9 +1,9 @@
 import type { ServiceEvent } from './model/events';
 
-export type Direction = 'TB' | 'LR';
+export type Direction = 'auto' | 'TB' | 'LR';
 export type Histograms = 'auto' | 'native' | 'classic';
 export type SpanSource = 'auto' | 'none' | 'tempo' | 'otel' | 'otelDots';
-export type Compare = 'off' | 'previous' | '1h' | '1d' | '7d' | 'version';
+export type Compare = 'auto' | 'off' | 'previous' | '1h' | '1d' | '7d' | 'version';
 /** "recent" shows the last minutes of the time range, "average" shows the complete time range. */
 export type Values = 'recent' | 'average';
 export type FocusDirection = 'both' | 'callers' | 'callees';
