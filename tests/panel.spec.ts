@@ -25,6 +25,24 @@ test.describe('demo shop', () => {
     await expect(details).toContainText('Callees');
   });
 
+  test('keeps the lines after a refresh in the background', async ({ page }) => {
+    const lines = page.locator('.react-flow__edge path');
+    await expect(lines.first()).toBeAttached();
+    const count = await lines.count();
+    // In a tab in the background, the browser does not measure the elements of the page.
+    await page.evaluate(() => {
+      const original = Element.prototype.querySelectorAll;
+      Element.prototype.querySelectorAll = function (selector: string) {
+        return selector === '.source' || selector === '.target' ? [] : original.call(this, selector);
+      } as typeof original;
+    });
+    const loaded = page.waitForResponse((r) => r.url().includes('/api/ds/query'));
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await loaded;
+    await page.waitForTimeout(3000);
+    expect(await lines.count()).toBeGreaterThanOrEqual(count * 0.8);
+  });
+
   test('shows the services as a list', async ({ page }) => {
     await page.getByRole('radio', { name: 'List' }).check({ force: true });
     await page
