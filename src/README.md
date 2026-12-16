@@ -44,4 +44,4 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](https://github.com/e
 
 ## License
 
-[Apache-2.0](https://github.com/evil8io/grafana-servicemap-panel/blob/main/LICENSE). The plugin contains [elkjs](https://github.com/kieler/elkjs) (EPL-2.0) and [React Flow](https://github.com/xyflow/xyflow) (MIT).
+[Apache-2.0](https://github.com/evil8io/grafana-servicemap-panel/blob/main/LICENSE). Logos come from [Simple Icons](https://simpleicons.org) and belong to their owners. The plugin contains [elkjs](https://github.com/kieler/elkjs) (EPL-2.0) and [React Flow](https://github.com/xyflow/xyflow) (MIT).

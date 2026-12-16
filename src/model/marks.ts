@@ -15,7 +15,7 @@ export function byJob(graph: ServiceGraph): Map<string, Service[]> {
   return jobs;
 }
 
-const find = (jobs: Map<string, Service[]>, labels: Record<string, unknown>) =>
+export const findServices = (jobs: Map<string, Service[]>, labels: Record<string, unknown>) =>
   (jobs.get(String(labels.job ?? '')) ?? []).filter((s) => inSameGroup(labels, s.identities[0].labels));
 
 const add = <T>(map: Map<string, T[]>, id: string, list: T[]) =>
@@ -23,7 +23,7 @@ const add = <T>(map: Map<string, T[]>, id: string, list: T[]) =>
 
 export function versionsOfServices(jobs: Map<string, Service[]>, series: Series[]): Map<string, ServiceEvent[]> {
   const own = new Map<string, Series[]>();
-  series.forEach((s) => find(jobs, s.labels).forEach((service) => add(own, service.id, [s])));
+  series.forEach((s) => findServices(jobs, s.labels).forEach((service) => add(own, service.id, [s])));
   const events = new Map<string, ServiceEvent[]>();
   own.forEach((list, id) => add(events, id, versionEvents(list)));
   return events;
@@ -42,7 +42,7 @@ export function restartsOfServices(
   const servicesOf = ({ labels }: Series) => [
     ...new Set(
       (byPod.get(JSON.stringify([labels.namespace, labels.pod])) ?? [])
-        .flatMap((p) => find(jobs, p))
+        .flatMap((p) => findServices(jobs, p))
         .filter((s) => inSameGroup(labels, s.identities[0].labels))
     ),
   ];

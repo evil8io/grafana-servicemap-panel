@@ -29,6 +29,7 @@ import {
 } from '../data/useDetails';
 import { Metadata, rangeSeconds } from '../data/useServiceMap';
 import { findings } from '../model/findings';
+import { Logos } from '../model/logos';
 import { SlowOperation, slowLimit } from '../model/slow';
 import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
 import { ServiceEvent } from '../model/events';
@@ -51,6 +52,7 @@ import { ICONS } from './Elements';
 import { ExplainButton } from './ExplainButton';
 import { latencyText, rateText, shareText, slowerText, timeText } from './format';
 import { Graph } from './Graph';
+import { Logo } from './Logo';
 import { SlowOperations, TimeShares } from './SlowCalls';
 import { TraceLogs } from './TraceLogs';
 import { eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
@@ -76,6 +78,7 @@ interface Common {
   options: ServiceMapOptions;
   limits: Limits;
   marks: Map<string, Marks>;
+  logos: Logos;
   /** The seconds at the end of the time range that the values are from. */
   recent?: number;
   replaceVariables: InterpolateFunction;
@@ -109,12 +112,14 @@ export function SidePanel({
 
 function Header({
   icon,
+  logo,
   title,
   sub,
   explain,
   onClose,
 }: {
   icon?: Service['kind'];
+  logo?: string;
   title: React.ReactNode;
   sub: string;
   explain?: React.ReactNode;
@@ -123,7 +128,11 @@ function Header({
   const s = useStyles2(styles);
   return (
     <div className={s.header}>
-      {icon && <Icon name={ICONS[icon]} size="lg" />}
+      {icon && (
+        <span className={s.logo}>
+          <Logo name={logo} icon={ICONS[icon]} size={20} />
+        </span>
+      )}
       <div className={s.headerText}>
         <div className={s.headerTitle}>{title}</div>
         {sub && <div className={s.sub}>{sub}</div>}
@@ -606,6 +615,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
     <>
       <Header
         icon={service.kind}
+        logo={c.logos.get(service.id)}
         title={service.name}
         sub={[KIND_TEXT[service.kind], placeOf(c.graph, service)].filter(Boolean).join(', ')}
         explain={
@@ -751,11 +761,13 @@ function Relations({ title, calls, side, ...c }: Common & { title: string; calls
             className={s.button}
             onClick={() => c.onSelect({ source: call.source, target: call.target })}
           >
-            <Icon
-              name={PROBLEM_ICON[level] ?? ICONS[service.kind]}
-              size="sm"
-              style={{ color: problemColor(theme, level) }}
-            />
+            <span className={s.logo} style={{ color: problemColor(theme, level) }}>
+              <Logo
+                name={PROBLEM_ICON[level] ? undefined : c.logos.get(service.id)}
+                icon={PROBLEM_ICON[level] ?? ICONS[service.kind]}
+                size={13}
+              />
+            </span>
             <span className={s.grow}>
               {service.name}
               {loop && (
@@ -949,6 +961,7 @@ const styles = (theme: GrafanaTheme2) => ({
   over: css({ position: 'absolute', top: 0, right: 0, bottom: 0, zIndex: 10 }),
   content: css({ padding: theme.spacing(1, 2, 2, 2) }),
   header: css({ display: 'flex', alignItems: 'flex-start', gap: theme.spacing(1), marginBottom: theme.spacing(1) }),
+  logo: css({ display: 'inline-flex', marginTop: 2 }),
   headerText: css({ flex: 1, minWidth: 0 }),
   headerTitle: css({
     fontSize: theme.typography.h5.fontSize,

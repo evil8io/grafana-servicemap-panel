@@ -4,8 +4,10 @@ import { dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
 import { Column, Icon, InteractiveTable, ScrollContainer, useStyles2, useTheme2 } from '@grafana/ui';
 import { summarize } from '../model/events';
 import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
+import { Logos } from '../model/logos';
 import { Marks, Service, ServiceGraph } from '../types';
 import { ICONS, originText } from './Elements';
+import { Logo } from './Logo';
 import { latencyText, rateText, shareText, slowerText } from './format';
 import { EVENT_ICON, eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
 
@@ -28,6 +30,7 @@ const byValue = (a: { original: Row }, b: { original: Row }, id: string) =>
 interface Props {
   graph: ServiceGraph;
   marks: Map<string, Marks>;
+  logos: Logos;
   limits: Limits;
   selected?: string;
   timeZone: string;
@@ -36,7 +39,7 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
-export function ListView({ graph, marks, limits, selected, timeZone, width, height, onSelect }: Props) {
+export function ListView({ graph, marks, logos, limits, selected, timeZone, width, height, onSelect }: Props) {
   const s = useStyles2(styles);
   const theme = useTheme2();
   const data = useMemo<Row[]>(
@@ -87,7 +90,7 @@ export function ListView({ graph, marks, limits, selected, timeZone, width, heig
             aria-current={r.id === selected || undefined}
             onClick={() => onSelect(r.id)}
           >
-            <Icon name={ICONS[r.service.kind]} /> {r.name}
+            <Logo name={logos.get(r.id)} icon={ICONS[r.service.kind]} size={logos.has(r.id) ? 18 : 16} /> {r.name}
           </button>
         ),
       },
@@ -146,7 +149,7 @@ export function ListView({ graph, marks, limits, selected, timeZone, width, heig
         ),
       },
     ],
-    [limits, onSelect, s, selected, theme, timeZone]
+    [limits, logos, onSelect, s, selected, theme, timeZone]
   );
   const sort = useMemo(() => [{ id: 'level', desc: true }], []);
   return (
@@ -173,6 +176,10 @@ const styles = (theme: GrafanaTheme2) => ({
   }),
   state: css({ display: 'inline-flex', alignItems: 'center', verticalAlign: 'middle', gap: theme.spacing(1) }),
   name: css({
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: theme.spacing(0.75),
+    verticalAlign: 'middle',
     padding: 0,
     border: 0,
     background: 'none',

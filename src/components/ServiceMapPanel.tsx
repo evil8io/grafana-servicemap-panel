@@ -6,6 +6,7 @@ import { Alert, LoadingBar, useStyles2 } from '@grafana/ui';
 import { ReactFlowProvider } from '@xyflow/react';
 import { findSource } from '../data/api';
 import { useSameTraces } from '../data/useDetails';
+import { useLogos } from '../data/useLogos';
 import { useMarks } from '../data/useMarks';
 import { recentSeconds, useServiceMap } from '../data/useServiceMap';
 import { buildVisibleGraph, groupStates, hasProblem, problemOrigins, toggleGroup } from '../model/graph';
@@ -121,6 +122,7 @@ function ServiceMap({
     [options.warningErrors, options.criticalErrors, options.warningLatency, options.criticalLatency]
   );
   const { events, alerts } = useMarks(source, timeRange, graph);
+  const logos = useLogos(options.logos ?? true, source, timeRange, metadata, graph);
   const { focus, selected } = view;
   const focusId = focus?.id;
   const steps = focus?.steps;
@@ -299,7 +301,7 @@ function ServiceMap({
           view={view}
           labels={metadata?.labels ?? NO_LABELS}
           focusName={focusNamespace ? center?.namespace : center?.name}
-          hidden={searching ? 0 : near.hidden}
+          hidden={names && !searching ? near.hidden : undefined}
           found={found}
           explain={
             scoped &&
@@ -363,6 +365,7 @@ function ServiceMap({
           <ListView
             graph={scoped}
             marks={marks}
+            logos={logos}
             limits={limits}
             selected={service?.id}
             timeZone={timeZone}
@@ -380,6 +383,7 @@ function ServiceMap({
             fitKey={fitKey}
             anchor={toggled.anchor}
             focused={focused}
+            logos={logos}
             status={status}
             onReset={narrowed ? reset : undefined}
             search={view.search}
@@ -411,6 +415,7 @@ function ServiceMap({
             limits={limits}
             replaceVariables={replaceVariables}
             marks={marks}
+            logos={logos}
             recent={view.values === 'recent' ? recentSeconds(timeRange) : undefined}
             onChangeTimeRange={onChangeTimeRange}
             onSelect={select}
