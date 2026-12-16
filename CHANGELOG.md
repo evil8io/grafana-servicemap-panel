@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.1.1...v0.2.0) (2026-12-16)
+
+
+### Features
+
+* limit the load on the metric store, Tempo, and Loki ([#17](https://github.com/evil8io/grafana-servicemap-panel/issues/17)) ([5499bd1](https://github.com/evil8io/grafana-servicemap-panel/commit/5499bd1db6a9c87a21bba3ae7f352e93521dc9e3))
+* show logos of languages, databases, and cloud providers ([#15](https://github.com/evil8io/grafana-servicemap-panel/issues/15)) ([abcab19](https://github.com/evil8io/grafana-servicemap-panel/commit/abcab19e2a888e445768b7795c4443e76aa6d4b8))
+
 ## [0.1.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.1.0...v0.1.1) (2026-12-16)
 
 
