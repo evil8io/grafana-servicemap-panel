@@ -120,7 +120,7 @@ function ServiceMap({
     comparedWith,
   } = useServiceMap(source, options, query, filter, timeRange, refresh);
 
-  const minRate = options.minRate ?? 0.1;
+  const minRate = options.minRate ?? 1;
   const graph = useMemo(() => loaded && markQuiet(loaded, minRate), [loaded, minRate]);
 
   const limits = useMemo(

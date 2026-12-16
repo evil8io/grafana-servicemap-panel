@@ -201,7 +201,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       description:
         'In requests per second. Errors and latency of a service with fewer requests are not marked. 0 marks all.',
       category: values,
-      defaultValue: 0.1,
+      defaultValue: 1,
       settings: { min: 0 },
     })
     .addNumberInput({
