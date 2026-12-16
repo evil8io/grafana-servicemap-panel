@@ -377,7 +377,7 @@ function Exceptions({
               href={tracesUrl(traces, range, exceptionQuery(service, x, attributes))}
               target="_blank"
             >
-              All traces with it
+              Find traces with this error
             </LinkButton>
             <LinkButton
               size="sm"
@@ -386,7 +386,7 @@ function Exceptions({
               target="_blank"
               tooltip={dateTimeFormat(x.time, { timeZone })}
             >
-              Latest trace
+              Open latest trace
             </LinkButton>
           </div>
         </details>
