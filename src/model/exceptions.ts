@@ -14,6 +14,8 @@ export interface Exception {
 export interface TraceInfo {
   id: string;
   time: number;
+  /** Milliseconds. */
+  duration: number;
   services: string[];
 }
 
@@ -24,6 +26,7 @@ interface Attribute {
 export interface TraceSearch {
   traces?: Array<{
     traceID: string;
+    durationMs?: number;
     serviceStats?: Record<string, unknown>;
     spanSets?: Array<{
       spans?: Array<{ name?: string; startTimeUnixNano: string; durationNanos?: string; attributes?: Attribute[] }>;
@@ -37,6 +40,7 @@ export const infoOf = (
 ): TraceInfo => ({
   id: trace.traceID,
   time: Number(span.startTimeUnixNano) / 1e6,
+  duration: trace.durationMs ?? 0,
   services: Object.keys(trace.serviceStats ?? {}),
 });
 

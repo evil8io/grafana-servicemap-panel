@@ -149,7 +149,7 @@ If the alert also has `service_namespace` or a label that you group by, that lab
 
 - Loki needs the label `service_name`. Databases and hosts without traces have a link only if Loki has logs for their name.
 - The number of error logs uses the detected level of Loki.
-- "Trace logs" opens the logs of all services in one trace. It needs the trace ID as structured metadata (`trace_id`), which is the default for logs that Loki gets over OTLP.
+- "Trace logs" opens the logs of all services in one trace. It finds the trace ID in the text of the logs and in the structured metadata `trace_id`.
 
 ## Links to your own tools
 
@@ -170,6 +170,17 @@ The facts can contain exception messages, stack traces, and database queries. Se
 
 ## Large systems
 
+The map and the list read only metrics. The load depends on the number of relations and not on the number of requests.
+
 - Groups start closed if the map has many services. Change the limit with "Close groups above this number of services".
 - Use "Query filter" to read only a part of the metrics, for example `client_deployment_environment_name="prod"`.
-- The comparison and the values of the last 5 minutes each add queries. "Automatic" compares with two periods. Set "Compare with" to "No comparison" and "Values" to "Average of the time range" to reduce the load on your metrics backend.
+- Averages are from at most one hour, also in a longer time range.
+- The panel keeps the earlier values and the label names for 5 minutes. Other values are new at each refresh.
+- Set "Compare with" to "No comparison" and "Values" to "Average of the time range" to send fewer queries. "Automatic" compares with two periods.
+
+Searches in traces and logs can read much data in a system with many requests:
+
+- The panel searches traces only when you open the details of a service or a relation, or focus on a service with more than one step.
+- It searches for exceptions and slow calls by itself only if the metrics show errors or a slowdown. For a healthy service, click the button in the side panel.
+- A search covers the last 15 minutes of the time range. Click "Search the complete time range" for more.
+- The panel keeps the result of a search for 5 minutes.

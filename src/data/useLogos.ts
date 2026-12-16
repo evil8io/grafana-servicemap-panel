@@ -7,14 +7,14 @@ import { metricSelector } from '../model/spanMetrics';
 import { ServiceGraph } from '../types';
 import { labelNames, query, Source, toRows } from './api';
 import { groupLabels, infoSelector } from './useMarks';
-import { Metadata, rangeSeconds } from './useServiceMap';
+import { averageSeconds, Metadata } from './useServiceMap';
 
 const ADDRESSES = ['server_address', 'db_namespace', 'db_name', 'peer_service'];
 const SYSTEMS = ['db_system_name', 'db_system', 'messaging_system'];
 const NO_LOGOS: Logos = new Map();
 
 async function loadLogos(source: Source, range: TimeRange, metadata: Metadata, graph: ServiceGraph): Promise<Logos> {
-  const window = `[${rangeSeconds(range)}s]`;
+  const window = `[${averageSeconds(range)}s]`;
   const jobs = byJob(graph);
   const info = async () => {
     const selector = infoSelector(jobs);

@@ -7,6 +7,7 @@ import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from
 import { candidates, metricSelector } from '../model/spanMetrics';
 import { Compare, ServiceGraph, ServiceMapOptions, View } from '../types';
 import { loadVersions } from './useMarks';
+import { cached } from './cache';
 import { errorText, labelNames, labelValues, query, Source, toRows, toSeries } from './api';
 
 export interface Metadata {
@@ -24,6 +25,19 @@ export interface Metadata {
 
 export const rangeSeconds = (range: TimeRange) =>
   Math.max(60, Math.round((range.to.valueOf() - range.from.valueOf()) / 1000));
+
+const HOUR = 3600;
+/** An average of a longer time range reads all its samples, which can take minutes in a large system. */
+export const averageSeconds = (range: TimeRange) => Math.min(HOUR, rangeSeconds(range));
+
+const SEARCH_SECONDS = 900;
+/** The last part of the time range for the search in traces and logs. These searches read all data of the time range. */
+export function searchRange(range: TimeRange): TimeRange {
+  const start = dateTime(range.to.valueOf() - SEARCH_SECONDS * 1000);
+  return start.valueOf() > range.from.valueOf()
+    ? { from: start, to: range.to, raw: { from: start, to: range.to } }
+    : range;
+}
 
 async function loadMetadata(
   source: Source,
@@ -204,21 +218,25 @@ export function useServiceMap(
         throw new Error('Select a Prometheus data source in the panel options.');
       }
       const loaded = await loadMetadata(source, range, options);
-      const seconds = rangeSeconds(range);
+      const seconds = averageSeconds(range);
+      const length = rangeSeconds(range);
       const matchers = selectors(loaded.names, filters, filter);
       const metadata: Metadata = { ...loaded, filter: matchers };
       const load = (window: Window) => loadTables(source, range, groupBy, matchers, window, metadata);
-      const before = async ({ seconds: length, offset }: Period) => {
-        const result = await load({ range: `${length}s`, offset: `${offset}s` }).catch(() => undefined);
+      const before = async (period: Period) => {
+        const window = { range: `${period.seconds}s`, offset: `${period.offset}s` };
+        const result = await cached(['before', source, groupBy, matchers, window, metadata.latency], range, () =>
+          load(window)
+        ).catch(() => undefined);
         return result?.tables.total.length
-          ? { graph: buildServiceGraph(result.tables, groupBy), seconds: length }
+          ? { graph: buildServiceGraph(result.tables, groupBy), seconds: period.seconds }
           : undefined;
       };
       const last = values === 'recent' ? recentSeconds(range) : undefined;
-      const previous: Period = { seconds, offset: seconds };
+      const previous: Period = { seconds, offset: length };
       // An incident can be longer than the previous period, so the automatic comparison also uses the day before.
       const fixed: Record<Compare, Period[]> = {
-        auto: seconds < DAY ? [previous, { seconds, offset: DAY }] : [previous],
+        auto: length < DAY ? [previous, { seconds, offset: DAY }] : [previous],
         previous: [previous],
         '1h': [{ seconds, offset: 3600 }],
         '1d': [{ seconds, offset: DAY }],
@@ -237,7 +255,9 @@ export function useServiceMap(
       let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
       let noVersion = false;
       if (compare === 'auto' && graph.calls.length && periods.some((p) => !p)) {
-        const start = await startOfData(source, range, matchers).catch(() => undefined);
+        const start = await cached(['start', source, matchers], range, () =>
+          startOfData(source, range, matchers)
+        ).catch(() => undefined);
         periods = [periods[0], start && (await before(start))];
         comparedWith = [periods[0] && 'the previous period', periods[1] && 'the start of the data']
           .filter(Boolean)

@@ -51,7 +51,7 @@ export function groupSlow(result: TraceSearch): SlowOperation[] {
           median: 0,
           max: -1,
           traceId: '',
-          trace: { id: '', time: 0, services: [] },
+          trace: { id: '', time: 0, duration: 0, services: [] },
           times: [],
         };
         groups.set(key, {

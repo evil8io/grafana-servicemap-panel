@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { css } from '@emotion/css';
-import { GrafanaTheme2 } from '@grafana/data';
+import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Button, Icon, LinkButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { Source } from '../data/api';
 import { TimeShare } from '../data/useDetails';
@@ -14,12 +14,14 @@ const SHORT_LIST = 5;
 export function SlowOperations({
   found: { value, error },
   logs,
+  range,
   limit,
   traceUrl,
   allUrl,
 }: {
   found: { value?: SlowOperation[]; error?: string };
   logs?: Source;
+  range: TimeRange;
   limit: number;
   traceUrl: (traceId: string) => string;
   allUrl: string;
@@ -60,7 +62,7 @@ export function SlowOperations({
             <LinkButton size="sm" variant="secondary" icon="search" href={traceUrl(x.traceId)} target="_blank">
               Open slowest trace
             </LinkButton>
-            <TraceLogs logs={logs} trace={x.trace} />
+            <TraceLogs logs={logs} range={range} trace={x.trace} />
           </div>
         </div>
       ))}

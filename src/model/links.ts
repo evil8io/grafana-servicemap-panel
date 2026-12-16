@@ -39,13 +39,17 @@ export const logql = (names: Names, labels: Array<[string, string]>) =>
   `{${labels.map(([name, value]) => `${label(names, name)}=${JSON.stringify(value)}`).join(', ')}}`;
 
 /**
- * The logs of all services in a trace. Loki needs the names of the services to find the logs fast. Tempo removes the zeros
- * at the start of a trace ID.
+ * The logs of all services in a trace, with the same conditions as the link of a span in Explore: the trace ID is in the
+ * text of the log or in the field "trace_id". Tempo removes the zeros at the start of a trace ID.
  */
-export const traceLogql = (names: Names, services: string[], traceId: string) =>
-  `{${label(names, 'service_name')}=~${JSON.stringify(
-    services.map((s) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|')
-  )}} | trace_id=~${JSON.stringify(`0*${traceId}`)}`;
+export function traceLogql(names: Names, services: string[], traceId: string): string {
+  const regex = services.map((s) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|');
+  return (
+    `{${label(names, 'service_name')}=~${JSON.stringify(regex)}}` +
+    ` | label_format log_line_contains_trace_id=\`{{ contains "${traceId}" __line__ }}\`` +
+    ` | log_line_contains_trace_id="true" or trace_id="${traceId.padStart(32, '0')}"`
+  );
+}
 
 export function exploreUrl(
   subUrl: string,

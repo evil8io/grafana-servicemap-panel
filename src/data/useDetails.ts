@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DataFrame, dateTime, TimeRange } from '@grafana/data';
+import { DataFrame, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
 import { Exception, groupExceptions, servicesOf, TraceInfo } from '../model/exceptions';
 import { Row } from '../model/graph';
@@ -23,7 +23,8 @@ import {
   toRows,
   toSeries,
 } from './api';
-import { Metadata, rangeSeconds } from './useServiceMap';
+import { averageSeconds, Metadata, rangeSeconds, searchRange } from './useServiceMap';
+import { cached } from './cache';
 
 export interface Graphs {
   rate: DataFrame[];
@@ -132,7 +133,7 @@ export function useCauses(source: Source, range: TimeRange, metadata: Metadata, 
           metadata.spanNames,
           service.name,
           service.identities[0].labels,
-          `${rangeSeconds(range)}s`
+          `${averageSeconds(range)}s`
         )
       : '';
   return useAsync<Cause[]>(JSON.stringify([source, expr, range.from.valueOf(), range.to.valueOf()]), async () => {
@@ -252,11 +253,12 @@ export function useEvents(source: Source, range: TimeRange, service: Service, in
 }
 
 const NO_ATTRIBUTES: Attributes = new Map();
-export function useAttributes(traces?: Source): Attributes {
-  const { value } = useAsync(JSON.stringify(traces ?? null), async () =>
+/** The value is undefined while Tempo did not answer, so that a search does not start with the wrong attributes. */
+export function useAttributes(traces?: Source): Attributes | undefined {
+  const { value, error } = useAsync(JSON.stringify(traces ?? null), async () =>
     attributesOf(traces ? await resourceTags(traces) : [])
   );
-  return value ?? NO_ATTRIBUTES;
+  return error ? NO_ATTRIBUTES : value;
 }
 
 export function useExceptions(traces: Source | undefined, range: TimeRange, traceql: string) {
@@ -353,58 +355,39 @@ export interface ServiceLogs extends Logs {
  */
 export function useLogs(logs: Source | undefined, range: TimeRange, service: Service): ServiceLogs | undefined {
   const key = JSON.stringify([logs, service.id, range.from.valueOf(), range.to.valueOf()]);
-  const { value } = useAsync<ServiceLogs | undefined>(key, async () => {
-    if (!logs || service.kind === 'client') {
-      return undefined;
-    }
-    const names = namesOf(await logLabelNames(logs, range));
-    const labels = logLabels(names, service);
-    if (!labels) {
-      return undefined;
-    }
-    const exists = await hasLogs(logs, range, logql(names, labels)).catch(() => true);
-    if (!exists) {
-      return service.kind === 'service' ? { names, labels, drilldown: await hasApp(LOGS_APP), empty: true } : undefined;
-    }
-    const errors = `sum(count_over_time(${logql(names, labels)} | detected_level=~"error|critical|fatal" [${rangeSeconds(range)}s]))`;
-    const [drilldown, result] = await Promise.all([
-      hasApp(LOGS_APP),
-      query(logs, range, { errors }, undefined, { queryType: 'instant' }).catch(() => undefined),
-    ]);
-    return { names, labels, drilldown, errors: result && Number(toRows(result.errors)[0]?.value ?? 0) };
-  });
+  const { value } = useAsync<ServiceLogs | undefined>(key, async () =>
+    logs && service.kind !== 'client'
+      ? cached(['logs', logs, service.id], range, () => loadLogs(logs, searchRange(range), service))
+      : undefined
+  );
   return value;
 }
 
-/** A trace is short, and the time of a log line can differ from the time of the span. */
-export const aroundTrace = (trace: TraceInfo): TimeRange => {
-  const [from, to] = [trace.time - 5 * 60000, trace.time + 10 * 60000].map((x) => dateTime(x));
-  return { from, to, raw: { from, to } };
-};
+async function loadLogs(logs: Source, range: TimeRange, service: Service): Promise<ServiceLogs | undefined> {
+  const names = namesOf(await logLabelNames(logs, range));
+  const labels = logLabels(names, service);
+  if (!labels) {
+    return undefined;
+  }
+  const exists = await hasLogs(logs, range, logql(names, labels)).catch(() => true);
+  if (!exists) {
+    return service.kind === 'service' ? { names, labels, drilldown: await hasApp(LOGS_APP), empty: true } : undefined;
+  }
+  const errors = `sum(count_over_time(${logql(names, labels)} | detected_level=~"error|critical|fatal" [${rangeSeconds(range)}s]))`;
+  const [drilldown, result] = await Promise.all([
+    hasApp(LOGS_APP),
+    query(logs, range, { errors }, undefined, { queryType: 'instant' }).catch(() => undefined),
+  ]);
+  return { names, labels, drilldown, errors: result && Number(toRows(result.errors)[0]?.value ?? 0) };
+}
 
-/** The query for the logs of a trace and the number of its lines. The value is undefined without logs. */
-export function useTraceLogs(logs: Source | undefined, trace: TraceInfo) {
-  const { value } = useAsync(JSON.stringify(['trace logs', logs, trace]), async () => {
-    if (!logs || !trace.services.length) {
-      return undefined;
-    }
-    const range = aroundTrace(trace);
-    const names = namesOf(await logLabelNames(logs, range));
-    if (!names.has('service_name')) {
-      return undefined;
-    }
-    const expr = traceLogql(names, trace.services, trace.id);
-    const result = await query(
-      logs,
-      range,
-      { lines: `sum(count_over_time(${expr} [${rangeSeconds(range)}s]))` },
-      undefined,
-      { queryType: 'instant' }
-    );
-    const lines = Number(toRows(result.lines)[0]?.value ?? 0);
-    return lines ? { expr, lines } : undefined;
-  });
-  return value;
+/** The query for the logs of a trace. It is undefined when Loki does not have the names of the services. */
+export function useTraceLogs(logs: Source | undefined, range: TimeRange, trace: TraceInfo): string | undefined {
+  const { value } = useAsync(JSON.stringify(['log names', logs, range.to.valueOf()]), async () =>
+    logs ? cached(['log names', logs], range, () => logLabelNames(logs, searchRange(range))) : []
+  );
+  const names = namesOf(value ?? []);
+  return trace.services.length && names.has('service_name') ? traceLogql(names, trace.services, trace.id) : undefined;
 }
 
 /** True when the app is on, undefined while the answer is not there. */
@@ -419,12 +402,12 @@ export function useSameTraces(
   namespace: boolean,
   service?: Service
 ) {
-  const attributes = useAttributes(traces);
-  const queries = on && traces && service ? anySpan(service, namespace, peers, attributes) : [];
+  const attributes = useAttributes(on && service ? traces : undefined);
+  const queries = on && traces && service && attributes ? anySpan(service, namespace, peers, attributes) : [];
   const q = queries.join();
   const key = JSON.stringify([traces, q, range.from.valueOf(), range.to.valueOf()]);
   const { key: done, value } = useAsync(key, async () => {
-    const results = await Promise.all(queries.map((query) => searchTraces(traces!, range, query, 300, 1)));
+    const results = await Promise.all(queries.map((query) => searchTraces(traces!, searchRange(range), query, 300, 1)));
     return { q, names: servicesOf({ traces: results.flatMap((r) => r.traces ?? []) }) };
   });
   // After a refresh, the services of the previous search stay until the new search is done.

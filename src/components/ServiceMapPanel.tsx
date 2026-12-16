@@ -8,7 +8,7 @@ import { findSource } from '../data/api';
 import { useSameTraces } from '../data/useDetails';
 import { useLogos } from '../data/useLogos';
 import { useMarks } from '../data/useMarks';
-import { recentSeconds, useServiceMap } from '../data/useServiceMap';
+import { averageSeconds, rangeSeconds, recentSeconds, useServiceMap } from '../data/useServiceMap';
 import { buildVisibleGraph, groupStates, hasProblem, problemOrigins, toggleGroup } from '../model/graph';
 import { askAboutMap } from '../model/explain';
 import { matcherValue } from '../model/promql';
@@ -266,7 +266,11 @@ function ServiceMap({
   const total = (graph?.services.size ?? 0) - removed;
   const status = [
     count === total ? `${total} services` : `${count} of ${total} services`,
-    view.values === 'recent' && recentSeconds(timeRange) ? 'last 5 minutes' : 'average of the time range',
+    view.values === 'recent' && recentSeconds(timeRange)
+      ? 'last 5 minutes'
+      : averageSeconds(timeRange) < rangeSeconds(timeRange)
+        ? 'average of the last hour'
+        : 'average of the time range',
     comparedWith ? `compared with ${comparedWith}` : '',
     view.filters.length ? 'only the calls that match the filter' : '',
   ]

@@ -109,7 +109,8 @@ describe('links', () => {
 
   it('finds the logs of a trace', () => {
     expect(traceLogql(namesOf(['service.name']), ['cart', 'a.b'], '1f')).toBe(
-      '{"service.name"=~"cart|a\\\\.b"} | trace_id=~"0*1f"'
+      '{"service.name"=~"cart|a\\\\.b"} | label_format log_line_contains_trace_id=`{{ contains "1f" __line__ }}`' +
+        ` | log_line_contains_trace_id="true" or trace_id="${'0'.repeat(30)}1f"`
     );
   });
 

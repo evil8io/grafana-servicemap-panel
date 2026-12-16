@@ -27,11 +27,11 @@ import {
   useSlow,
   useTimeShares,
 } from '../data/useDetails';
-import { Metadata, rangeSeconds } from '../data/useServiceMap';
+import { averageSeconds, Metadata, rangeSeconds } from '../data/useServiceMap';
 import { findings } from '../model/findings';
 import { Logos } from '../model/logos';
 import { SlowOperation, slowLimit } from '../model/slow';
-import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
+import { errorLevel, errorShare, levelOf, Limits, severity, slowLevel } from '../model/graph';
 import { ServiceEvent } from '../model/events';
 import { askAboutRelation, askAboutService, Facts } from '../model/explain';
 import { normal } from '../model/names';
@@ -55,8 +55,10 @@ import { Graph } from './Graph';
 import { Logo } from './Logo';
 import { SlowOperations, TimeShares } from './SlowCalls';
 import { TraceLogs } from './TraceLogs';
+import { useTraceSearch } from './TraceSearch';
 import { eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
 
+const NO_ATTRIBUTES: Attributes = new Map();
 export const SIDE_WIDTH = 380;
 export const KIND_TEXT: Partial<Record<Service['kind'], string>> = {
   host: 'Service without spans',
@@ -72,6 +74,8 @@ interface Common {
   traces?: Source;
   logs?: Source;
   attributes: Attributes;
+  /** The attributes are there, so a search in the traces can start. */
+  ready: boolean;
   metadata: Metadata;
   range: TimeRange;
   timeZone: string;
@@ -93,9 +97,10 @@ export function SidePanel({
   width,
   over,
   ...common
-}: Omit<Common, 'attributes'> & { service?: Service; edge?: EdgeData; width: number; over: boolean }) {
+}: Omit<Common, 'attributes' | 'ready'> & { service?: Service; edge?: EdgeData; width: number; over: boolean }) {
   const s = useStyles2(styles);
-  const rest = { ...common, attributes: useAttributes(common.traces) };
+  const attributes = useAttributes(common.traces);
+  const rest = { ...common, attributes: attributes ?? NO_ATTRIBUTES, ready: !!attributes };
   const call = edge?.calls.length === 1 ? edge.calls[0] : undefined;
   return (
     <aside className={cx(s.side, over && s.over)} style={{ width }} aria-label="Details">
@@ -342,7 +347,7 @@ function LogLink({
       icon="gf-logs"
       href={href}
       target="_blank"
-      tooltip={found.empty ? 'No logs in this time range' : undefined}
+      tooltip={found.empty ? 'No logs in the last 15 minutes' : 'The number of error logs is from the last 15 minutes'}
     >
       {title}
       {found.errors ? ` (${found.errors} errors)` : ''}
@@ -412,7 +417,7 @@ function Exceptions({
             >
               Open latest trace
             </LinkButton>
-            <TraceLogs logs={logs} trace={x.trace} />
+            <TraceLogs logs={logs} range={range} trace={x.trace} />
           </div>
         </details>
       ))}
@@ -511,6 +516,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+/** The last minutes or the average of the time range show errors. */
+const hasErrors = (s: Stats & { change?: Change; average?: Stats }, limits: Limits) =>
+  severity(s, limits) > 1 || !!s.change?.errors || (!!s.average && severity(s.average, limits) > 1);
+
 /** The text of a query can contain data, as the message of an exception. */
 const withoutQueries = (list: SlowOperation[] | undefined, assistant: ServiceMapOptions['assistant']) =>
   assistant === 'on' ? list : list?.map((x) => ({ ...x, detail: '' }));
@@ -529,14 +538,23 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const { value: info } = useInfo(c.source, c.range, c.metadata, service);
   const { value: events } = useEvents(c.source, c.range, service, info);
   const { matchers } = serviceSelectors(c.metadata.names, service);
-  const exceptions = useExceptions(c.traces, c.range, serviceExceptions(service, c.attributes));
+  const isSlow = slowLevel(service, c.limits) > 1;
+  const search = useTraceSearch(c.range, c.ready, hasErrors(service, c.limits), isSlow);
+  const exceptions = useExceptions(
+    c.traces,
+    search.range,
+    search.exceptions ? serviceExceptions(service, c.attributes) : ''
+  );
   const logs = useLogs(c.logs, c.range, service);
   const virtual = service.kind !== 'service' || service.rate === null;
   const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, { service });
   const peers = c.options.peerAttributes ?? [];
-  const isSlow = slowLevel(service, c.limits) > 1;
   const limit = service.rate === null ? undefined : slowLimit(service, c.limits);
-  const slow = useSlow(c.traces, c.range, limit === undefined ? '' : slowCalls(service, limit, peers, c.attributes));
+  const slow = useSlow(
+    c.traces,
+    search.range,
+    limit === undefined || !search.slow ? '' : slowCalls(service, limit, peers, c.attributes)
+  );
   const slowUrl =
     c.traces && limit !== undefined && service.kind !== 'client'
       ? tracesUrl(c.traces, c.range, serviceQuery(service, false, peers, c.attributes, limit))
@@ -547,7 +565,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
     c.metadata,
     c.graph,
     service,
-    c.recent ?? rangeSeconds(c.range)
+    c.recent ?? averageSeconds(c.range)
   );
   const marks = c.marks.get(service.id);
   const found = findings(
@@ -588,6 +606,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         <SlowOperations
           found={slow}
           logs={c.logs}
+          range={c.range}
           limit={limit}
           traceUrl={(id) => tracesUrl(c.traces!, c.range, id)}
           allUrl={slowUrl}
@@ -598,7 +617,13 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const errorDetails = (
     <>
       {causes.value && causes.value.length > 0 && (
-        <Section title="Top errors in this time range">
+        <Section
+          title={
+            averageSeconds(c.range) < rangeSeconds(c.range)
+              ? 'Top errors in the last hour'
+              : 'Top errors in this time range'
+          }
+        >
           {causes.value.map((x) => (
             <div key={x.text} className={s.row}>
               <span className={s.grow}>{x.text}</span>
@@ -687,6 +712,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       {slowFirst && latencyDetails}
       {errorDetails}
       {!slowFirst && latencyDetails}
+      {c.traces && service.kind !== 'client' && search.control}
       <Graphs {...c} found={graphs} events={events} before={service.change?.earlier} />
       {events && events.length > 0 && (
         <Section title="Events">
@@ -806,14 +832,19 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const target = c.graph.services.get(call.target)!;
   const matchers = relationSelectors(c.metadata.names, source.identities, target.identities);
   const peers = c.options.peerAttributes ?? [];
-  const exceptions = useExceptions(c.traces, c.range, relationExceptions(source, target, peers, c.attributes));
+  const search = useTraceSearch(c.range, c.ready, hasErrors(call, c.limits), slowLevel(call, c.limits) > 1);
+  const exceptions = useExceptions(
+    c.traces,
+    search.range,
+    search.exceptions ? relationExceptions(source, target, peers, c.attributes) : ''
+  );
   const logs = useLogs(c.logs, c.range, target);
   const graphs = useGraphs(c.source, c.range, c.metadata, matchers, target.kind !== 'service', { caller: true });
   const limit = slowLimit(call, c.limits);
   const slow = useSlow(
     c.traces,
-    c.range,
-    limit === undefined ? '' : slowRelation(source, target, limit, peers, c.attributes)
+    search.range,
+    limit === undefined || !search.slow ? '' : slowRelation(source, target, limit, peers, c.attributes)
   );
   const slowUrl =
     c.traces && limit !== undefined
@@ -886,11 +917,13 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
         <SlowOperations
           found={slow}
           logs={c.logs}
+          range={c.range}
           limit={limit}
           traceUrl={(id) => tracesUrl(c.traces!, c.range, id)}
           allUrl={slowUrl}
         />
       )}
+      {c.traces && search.control}
       <Graphs {...c} found={graphs} relation before={call.change?.earlier} />
     </>
   );
