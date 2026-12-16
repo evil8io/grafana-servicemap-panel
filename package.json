@@ -72,8 +72,10 @@
     "@grafana/data": "13.2.4",
     "@grafana/i18n": "13.2.4",
     "@grafana/runtime": "13.2.4",
-    "@grafana/ui": "13.2.4",
     "@grafana/schema": "13.2.4",
+    "@grafana/ui": "13.2.4",
+    "@xyflow/react": "^13.1.0",
+    "elkjs": "^0.12.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

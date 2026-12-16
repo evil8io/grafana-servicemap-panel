@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 15s
+
+# Nothing is scraped. Tempo writes with remote write, the collector writes with OTLP.
+# Both receivers and native histograms are enabled with flags in the start command.
+otlp:
+  # Dots in OTLP names become underscores, as in the Tempo metrics.
+  translation_strategy: UnderscoreEscapingWithSuffixes

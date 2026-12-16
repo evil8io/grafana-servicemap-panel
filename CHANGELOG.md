@@ -1,5 +1,5 @@
 # Changelog
 
-## 1.0.0 (Unreleased)
+## Unreleased
 
-Initial release.
+- First version of the service map panel.

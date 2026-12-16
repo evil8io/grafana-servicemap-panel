@@ -1,35 +1,25 @@
 import { test, expect } from '@grafana/plugin-e2e';
 
-test('should display "No data" in case panel data is empty', async ({
-  gotoPanelEditPage,
-  readProvisionedDashboard,
-}) => {
-  const dashboard = await readProvisionedDashboard({ fileName: 'dashboard.json' });
-  const panelEditPage = await gotoPanelEditPage({ dashboard, id: '2' });
-  await expect(panelEditPage.panel.locator).toContainText('No data');
-});
-
-test('should display circle when data is passed to the panel', async ({
-  panelEditPage,
-  readProvisionedDataSource,
-  page,
-}) => {
-  const ds = await readProvisionedDataSource({ fileName: 'datasources.yml' });
-  await panelEditPage.datasource.set(ds.name);
-  await panelEditPage.setVisualization('Servicemap');
-  await expect(page.getByTestId('simple-panel-circle')).toBeVisible();
-});
-
-test('should display series counter when "Show series counter" option is enabled', async ({
-  gotoPanelEditPage,
+test('shows the services of the demo and opens the details', async ({
+  gotoDashboardPage,
   readProvisionedDashboard,
   page,
 }) => {
   const dashboard = await readProvisionedDashboard({ fileName: 'dashboard.json' });
-  const panelEditPage = await gotoPanelEditPage({ dashboard, id: '1' });
-  const options = panelEditPage.getCustomOptions('Servicemap');
-  const showSeriesCounter = options.getSwitch('Show series counter');
+  await gotoDashboardPage(dashboard);
+  await expect(page.getByRole('button', { name: /^Close prod-eu/ })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Open all' }).click();
+  // The map moves to the service, because it can be outside of the visible part.
+  await page.getByLabel('Find a service or group').fill('payment-service');
+  await page.getByLabel('Find a service or group').press('Enter');
+  await page
+    .getByRole('button', { name: /^payment-service/ })
+    .first()
+    .click();
+  await expect(page.getByRole('complementary', { name: 'Details' })).toContainText('payment-service');
+});
 
-  await showSeriesCounter.check();
-  await expect(page.getByTestId('simple-panel-series-counter')).toBeVisible();
+test('asks for a data source', async ({ panelEditPage, page }) => {
+  await panelEditPage.setVisualization('Service map');
+  await expect(page.getByText('Select a Prometheus data source in the panel options.')).toBeVisible();
 });

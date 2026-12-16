@@ -1,0 +1,241 @@
+import { buildServiceGraph, buildVisibleGraph, compareGraphs, NO_TABLES, Row, Tables } from './graph';
+import { focusOn, inNamespace, inTraces, matches, onlyErrors } from './scope';
+
+const limits = { warning: 1, critical: 5 };
+const row = (client: string, server: string, value: number, more: Row = {}): Row => {
+  const side = (name: string, x: string) => {
+    const [ns, service] = x.includes('/') ? x.split('/') : ['', x];
+    return { [name]: service, [`${name}_service_namespace`]: ns, [`${name}_cluster`]: ns ? 'eu' : '' };
+  };
+  return { ...side('client', client), ...side('server', server), connection_type: '', value, ...more };
+};
+const tables = (total: Row[], more: Partial<Tables> = {}): Tables => ({ ...NO_TABLES, total, ...more });
+const build = (total: Row[], more: Partial<Tables> = {}) =>
+  buildServiceGraph(tables(total, more), ['cluster', 'service_namespace']);
+const named = (graph: ReturnType<typeof build>, name: string) =>
+  [...graph.services.values()].find((s) => s.name === name)!;
+
+describe('buildServiceGraph', () => {
+  it('adds the rates and the errors of all callers', () => {
+    const total = [row('shop/web', 'shop/cart', 3), row('shop/mobile', 'shop/cart', 1)];
+    const graph = build(total, { failed: [row('shop/web', 'shop/cart', 0.4)] });
+    expect(named(graph, 'cart')).toMatchObject({ rate: 4, failed: 0.4, kind: 'service' });
+    expect(named(graph, 'web')).toMatchObject({ rate: null, out: 3 });
+    expect(graph.calls).toHaveLength(2);
+  });
+
+  it('nests the groups in the order of the labels', () => {
+    const graph = build([row('shop/web', 'shop/cart', 1)]);
+    const path = named(graph, 'cart').path.map((id) => graph.groups.get(id)!.title);
+    expect(path).toEqual(['eu', 'shop']);
+  });
+
+  it('gives the same service in two clusters two cards', () => {
+    const graph = build([
+      row('shop/web', 'shop/cart', 1),
+      row('shop/web', 'shop/cart', 1, { client_cluster: 'us', server_cluster: 'us' }),
+    ]);
+    expect([...graph.services.values()].filter((s) => s.name === 'cart')).toHaveLength(2);
+  });
+
+  it('counts a database call with an HTTP span once', () => {
+    const graph = build([
+      row('shop/cart', 'clickhouse', 5, { connection_type: 'database' }),
+      row('shop/cart', 'clickhouse', 4, { connection_type: 'virtual_node' }),
+    ]);
+    expect(named(graph, 'clickhouse')).toMatchObject({ kind: 'database', rate: 5 });
+    expect(graph.calls).toHaveLength(1);
+  });
+
+  it('puts a Kubernetes host name in the namespace of the host and the cluster of the caller', () => {
+    const graph = build([
+      row('shop/cart', 'pricing.catalog.svc.cluster.local.', 1, { connection_type: 'virtual_node' }),
+    ]);
+    const host = named(graph, 'pricing');
+    expect(host).toMatchObject({ kind: 'host', namespace: 'catalog' });
+    expect(host.path.map((id) => graph.groups.get(id)!.title)).toEqual(['eu', 'catalog']);
+    expect(host.identities[0].name).toBe('pricing.catalog.svc.cluster.local.');
+  });
+
+  it('knows callers without spans, brokers, and external hosts', () => {
+    const graph = build([
+      row('user', 'shop/web', 1, { connection_type: 'virtual_node' }),
+      row('shop/web', 'kafka', 1, { connection_type: 'messaging_system' }),
+      row('shop/web', 'api.example.com', 1, { connection_type: 'virtual_node' }),
+    ]);
+    expect(named(graph, 'user').kind).toBe('client');
+    expect(named(graph, 'kafka').kind).toBe('broker');
+    expect(named(graph, 'api.example.com').kind).toBe('external');
+  });
+
+  it('does not split a service when the metrics do not have labels', () => {
+    const plain = (client: string, server: string, type = '') => ({ client, server, connection_type: type, value: 1 });
+    const total = [
+      plain('user', 'web', 'virtual_node'),
+      plain('web', 'cart'),
+      plain('cart', 'orders', 'database'),
+      plain('cart', 'api.example.com', 'virtual_node'),
+      plain('cart', 'kafka', 'messaging_system'),
+    ];
+    for (const groupBy of [[], ['service_namespace']]) {
+      const graph = buildServiceGraph(tables(total), groupBy);
+      expect([...graph.services.values()].map((s) => [s.name, s.kind])).toEqual([
+        ['user', 'client'],
+        ['web', 'service'],
+        ['cart', 'service'],
+        ['orders', 'database'],
+        ['api.example.com', 'external'],
+        ['kafka', 'broker'],
+      ]);
+    }
+  });
+
+  it('puts a database in Kubernetes in the cluster of its caller', () => {
+    const name = 'redis.platform.svc.cluster.local';
+    const type = { connection_type: 'database' };
+    const graph = build([row('shop/web', name, 1, type), row('shop/web', name, 2, { ...type, client_cluster: 'us' })]);
+    const databases = [...graph.services.values()].filter((s) => s.kind === 'database');
+    expect(databases.map((s) => [s.name, s.rate, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
+      ['redis', 1, 'eu', 'platform'],
+      ['redis', 2, 'us', 'platform'],
+    ]);
+  });
+
+  it('uses the latency of the side that sends spans', () => {
+    const external = { connection_type: 'virtual_node' };
+    const total = [row('shop/web', 'api.example.com', 1, external), row('user', 'shop/web', 1, external)];
+    const at = (values: number[]) => total.map((r, i) => ({ ...r, value: values[i] }));
+    const graph = build(total, {
+      serverP95: at([0, 0.3]),
+      clientP95: at([0.2, 0]),
+      serviceP95: at([0, 0.3]),
+      calleeP95: [{ server: 'api.example.com', value: 0.2 }],
+    });
+    expect(graph.calls.map((c) => c.p95)).toEqual([0.2, 0.3]);
+    expect(named(graph, 'api.example.com').p95).toBe(0.2);
+    expect(named(graph, 'web').p95).toBe(0.3);
+  });
+
+  it('marks a relation with only long calls', () => {
+    const total = [row('shop/web', 'shop/stream', 1), row('shop/web', 'shop/cart', 1)];
+    const graph = build(total, { serverP95: [row('shop/web', 'shop/stream', NaN), row('shop/web', 'shop/cart', 0.2)] });
+    expect(graph.calls.map((c) => [c.p95, c.long])).toEqual([
+      [null, true],
+      [0.2, false],
+    ]);
+  });
+
+  it('works without groups', () => {
+    const graph = buildServiceGraph(tables([row('shop/web', 'shop/cart', 1)]), []);
+    const visible = buildVisibleGraph(graph, new Map(), 25, limits);
+    expect([...visible.cards.values()].map((c) => c.title)).toEqual(['web', 'cart']);
+    expect(visible.edges).toHaveLength(1);
+  });
+});
+
+describe('compareGraphs', () => {
+  it('marks new relations, more errors, and higher latency', () => {
+    const total = [row('shop/web', 'shop/cart', 10), row('shop/web', 'shop/new', 1)];
+    const latency = (value: number) => [row('shop/web', 'shop/cart', value)];
+    const now = build(total, { failed: [row('shop/web', 'shop/cart', 1)], serverP95: latency(0.5) });
+    const earlier = build([total[0]], { failed: [row('shop/web', 'shop/cart', 0.1)], serverP95: latency(0.1) });
+    const [cart, added] = compareGraphs(now, earlier).calls;
+    expect(cart.change).toMatchObject({ isNew: false, errors: true, latency: true });
+    expect(added.change).toMatchObject({ isNew: true, errors: false, latency: false });
+  });
+
+  it('does not mark anything without earlier data', () => {
+    const now = build([row('shop/web', 'shop/cart', 10)]);
+    expect(compareGraphs(now, build([])).calls[0].change).toBeUndefined();
+  });
+});
+
+describe('buildVisibleGraph', () => {
+  const total = [
+    row('shop/web', 'shop/cart', 1),
+    row('shop/web', 'catalog/search', 2),
+    row('shop/cart', 'catalog/search', 3),
+    row('shop/cart', 'catalog/items', 4),
+  ];
+
+  it('combines the relations of closed groups', () => {
+    const graph = build(total, { failed: [row('shop/cart', 'catalog/items', 0.4)] });
+    const visible = buildVisibleGraph(graph, new Map(), 3, limits);
+    expect([...visible.cards.values()].map((c) => [c.title, c.size, c.failing])).toEqual([
+      ['shop', 2, 0],
+      ['catalog', 2, 1],
+    ]);
+    expect(visible.edges).toHaveLength(1);
+    expect(visible.edges[0]).toMatchObject({ rate: 9, level: 3 });
+    expect(visible.edges[0].calls).toHaveLength(3);
+  });
+
+  it('gives each card the names of its groups for the search', () => {
+    const visible = buildVisibleGraph(build(total), new Map(), 3, limits);
+    expect(matches([...visible.cards.values()][1].names, 'CATALOG')).toBe(true);
+    expect(matches([...visible.cards.values()][1].names, 'eu')).toBe(true);
+    expect(matches([...visible.cards.values()][1].names, 'shop')).toBe(false);
+  });
+
+  it('keeps the groups that the user opened', () => {
+    const graph = build(total);
+    const catalog = [...graph.groups.values()].find((g) => g.title === 'catalog')!;
+    const visible = buildVisibleGraph(graph, new Map([[catalog.id, true]]), 3, limits);
+    expect([...visible.cards.values()].map((c) => c.title)).toEqual(['shop', 'search', 'items']);
+  });
+});
+
+describe('scope', () => {
+  const graph = build(
+    [
+      row('a/one', 'a/two', 1),
+      row('a/two', 'a/three', 1),
+      row('a/three', 'a/four', 1),
+      row('a/other', 'a/three', 1),
+      row('a/two', 'a/one', 1),
+    ],
+    { failed: [row('a/three', 'a/four', 0.5)] }
+  );
+  const names = (g: typeof graph) => [...g.services.values()].map((s) => s.name).sort();
+
+  it('shows the callers and the callees within the steps', () => {
+    expect(names(focusOn(graph, [named(graph, 'three').id], 1))).toEqual(['four', 'other', 'three', 'two']);
+    expect(names(focusOn(graph, [named(graph, 'four').id], 2))).toEqual(['four', 'other', 'three', 'two']);
+    expect(names(focusOn(graph, [named(graph, 'four').id], 0))).toEqual(['four', 'one', 'other', 'three', 'two']);
+  });
+
+  it('shows the services of a namespace in one cluster', () => {
+    const us = { client_cluster: 'us', server_cluster: 'us' };
+    const shop = build([
+      row('shop/web', 'shop/cart', 1),
+      row('shop/cart', 'catalog/items', 1),
+      row('catalog/items', 'catalog/stock', 1),
+      row('shop/mobile', 'shop/cart', 1, us),
+    ]);
+    const ids = inNamespace(shop, named(shop, 'web'));
+    expect(ids).toHaveLength(2);
+    expect(names(focusOn(shop, ids, 1))).toEqual(['cart', 'items', 'web']);
+  });
+
+  it('removes the services that are not in the same traces', () => {
+    const shared = build([
+      row('user', 'a/gateway', 1, { connection_type: 'virtual_node' }),
+      row('a/scraper', 'a/gateway', 1),
+      row('a/gateway', 'a/report', 1),
+      row('a/gateway', 'a/grafana', 1),
+      row('a/report', 'orders', 1, { connection_type: 'database' }),
+    ]);
+    const report = named(shared, 'report').id;
+    expect(names(focusOn(shared, [report], 0))).toEqual(['gateway', 'orders', 'report', 'scraper', 'user']);
+    expect(names(focusOn(inTraces(shared, [report], new Set(['report'])), [report], 0))).toEqual([
+      'gateway',
+      'orders',
+      'report',
+      'user',
+    ]);
+  });
+
+  it('keeps only the relations with errors', () => {
+    expect(names(onlyErrors(graph, limits))).toEqual(['four', 'three']);
+  });
+});

@@ -3,8 +3,9 @@
   "type": "panel",
   "name": "Service map",
   "id": "evil8io-servicemap-panel",
+  "skipDataQuery": true,
   "info": {
-    "keywords": ["panel"],
+    "keywords": ["panel", "service map", "service graph", "topology", "tracing", "tempo", "opentelemetry"],
     "description": "Shows the calls between services from service graph metrics.",
     "author": {
       "name": "Evil8"
