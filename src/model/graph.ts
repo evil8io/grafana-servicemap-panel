@@ -61,12 +61,12 @@ export const errorShare = (s: Stats) =>
   s.rate === null ? null : s.rate ? Math.min(100, (100 * s.failed) / s.rate) : 0;
 export const severity = (s: Stats, limits: Limits) => {
   const share = errorShare(s);
-  return share === null ? 0 : share >= limits.critical ? 3 : share >= limits.warning ? 2 : 1;
+  return share === null ? 0 : s.quiet ? 1 : share >= limits.critical ? 3 : share >= limits.warning ? 2 : 1;
 };
 
 type Changed = Stats & { change?: Change };
 export const slowLevel = (s: Changed, limits: Limits) => {
-  const x = s.change?.slower ?? 1;
+  const x = s.quiet ? 1 : (s.change?.slower ?? 1);
   return x >= limits.verySlow ? 3 : x >= limits.slow ? 2 : 0;
 };
 /** Errors at the same level as in the earlier period are normal for the service, so they count one level less. */
@@ -364,6 +364,19 @@ export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }
     services: new Map([...services].map(([id, list]) => [id, best(list)])),
     calls: [...calls.values()].map(best),
   };
+}
+
+/**
+ * Marks the services with fewer requests per second than the limit, in the last minutes or on average. A relation follows
+ * the callee, because a service can have many callers with a few calls each.
+ */
+export function markQuiet(graph: ServiceGraph, minRate: number): ServiceGraph {
+  const isQuiet = (s: Service) => s.rate !== null && Math.min(s.rate, s.average?.rate ?? s.rate) < minRate;
+  if (!minRate) {
+    return graph;
+  }
+  const services = new Map([...graph.services].map(([id, s]) => [id, { ...s, quiet: isQuiet(s) }]));
+  return { ...graph, services, calls: graph.calls.map((c) => ({ ...c, quiet: services.get(c.target)!.quiet })) };
 }
 
 /** With fewer calls, one call changes the share of errors or the latency too much. */
@@ -673,6 +686,7 @@ export function buildVisibleGraph(
       };
     }
     e.average = e.calls.length === 1 ? e.calls[0].average : undefined;
+    e.quiet = e.calls.every((c) => c.quiet);
     const source = cards.get(e.source)!;
     const target = cards.get(e.target)!;
     if (target.kind === 'group') {

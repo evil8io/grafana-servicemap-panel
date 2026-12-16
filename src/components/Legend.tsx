@@ -54,7 +54,10 @@ export function Legend({ limits, onClose }: { limits: Limits; onClose: () => voi
           ))}
         </tbody>
       </table>
-      <p>Errors that did not at least double count one level lower. The wider a line, the more calls.</p>
+      <p>
+        Errors that did not at least double count one level lower. The wider a line, the more calls. A service with few
+        requests has no color, also with errors.
+      </p>
       <p>
         &quot;Errors start here&quot; and &quot;Slowdown starts here&quot; mark a service that has a problem while the
         services it calls do not. &quot;Inside&quot; means a service in the closed group.

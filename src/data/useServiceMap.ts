@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { dateTime, TimeRange } from '@grafana/data';
 import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, Tables, withRecent } from '../model/graph';
+import { jobOf } from '../model/links';
 import { byJob } from '../model/marks';
 import { Names, namesOf } from '../model/names';
 import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
 import { candidates, metricSelector } from '../model/spanMetrics';
-import { Compare, ServiceGraph, ServiceMapOptions, View } from '../types';
+import { Compare, Focus, ServiceGraph, ServiceMapOptions, View } from '../types';
 import { loadVersions } from './useMarks';
 import { cached } from './cache';
 import { errorText, labelNames, labelValues, query, Source, toRows, toSeries } from './api';
@@ -157,10 +158,10 @@ interface Period {
 }
 
 /** The last new version of the service in the focus, or of all services. */
-async function lastVersion(source: Source, range: TimeRange, graph: ServiceGraph, focus?: string) {
+async function lastVersion(source: Source, range: TimeRange, graph: ServiceGraph, focus?: Focus | null) {
   const versions = await loadVersions(source, range, byJob(graph));
   const list = [...versions]
-    .filter(([id]) => focus === undefined || id === focus)
+    .filter(([id]) => !focus || id === focus.id || jobOf(graph.services.get(id)!) === focus.job)
     .flatMap(([id, events]) => events.map((e) => ({ ...e, service: graph.services.get(id)!.name })));
   return list.sort((a, b) => b.time - a.time)[0];
 }
@@ -193,7 +194,7 @@ export function useServiceMap(
     comparedWith: '',
   });
   const { groupBy, filters, compare, values } = view;
-  const focus = compare === 'version' ? view.focus?.id : undefined;
+  const focus = compare === 'version' ? view.focus : undefined;
   const key = JSON.stringify([
     source,
     groupBy,

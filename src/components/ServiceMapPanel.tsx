@@ -9,9 +9,10 @@ import { useSameTraces } from '../data/useDetails';
 import { useLogos } from '../data/useLogos';
 import { useMarks } from '../data/useMarks';
 import { averageSeconds, rangeSeconds, recentSeconds, useServiceMap } from '../data/useServiceMap';
-import { buildVisibleGraph, groupStates, hasProblem, problemOrigins, toggleGroup } from '../model/graph';
+import { buildVisibleGraph, groupStates, hasProblem, markQuiet, problemOrigins, toggleGroup } from '../model/graph';
 import { askAboutMap } from '../model/explain';
-import { matcherValue } from '../model/promql';
+import { jobOf } from '../model/links';
+import { matcherValue, parseMatchers } from '../model/promql';
 import {
   contextOf,
   focusOn,
@@ -48,7 +49,7 @@ export function ServiceMapPanel(props: PanelProps<ServiceMapOptions>) {
 }
 
 /** The URL contains the view, so that a user can share it and the Back button works. */
-function useView(id: number, options: ServiceMapOptions): [View, (patch: Partial<View>) => void] {
+function useView(id: number, options: ServiceMapOptions, job: string): [View, (patch: Partial<View>) => void] {
   const name = `servicemap-${id}`;
   const [param, setParam] = useState(() => locationService.getSearch().get(name));
   useEffect(() => {
@@ -57,12 +58,14 @@ function useView(id: number, options: ServiceMapOptions): [View, (patch: Partial
       .subscribe((l) => setParam(new URLSearchParams(l.search).get(name)));
     return () => sub.unsubscribe();
   }, [name]);
-  const defaults = useMemo(() => defaultView(options), [options]);
+  const defaults = useMemo(() => defaultView(options, job), [options, job]);
   const view = useMemo(() => fromParam(param, defaults), [param, defaults]);
   const change = useCallback(
     (patch: Partial<View>) => {
       const current = fromParam(locationService.getSearch().get(name), defaults);
-      const next = toParam({ ...current, ...patch }, defaults);
+      // Undefined would give the focus of the options again.
+      const focus = 'focus' in patch ? { focus: patch.focus ?? null } : {};
+      const next = toParam({ ...current, ...patch, ...focus }, defaults);
       setParam(next);
       const replace = 'search' in patch || 'selected' in patch || 'groups' in patch;
       locationService.partial({ [name]: next }, replace && !('focus' in patch));
@@ -84,7 +87,7 @@ function ServiceMap({
   onChangeTimeRange,
 }: PanelProps<ServiceMapOptions>) {
   const s = useStyles2(styles);
-  const [view, setView] = useView(id, options);
+  const [view, setView] = useView(id, options, replaceVariables(options.focus ?? '').trim());
   const [refresh, setRefresh] = useState(0);
   const [toggled, setToggled] = useState<{ anchor?: string; count: number }>({ count: 0 });
   const [layoutError, setLayoutError] = useState('');
@@ -103,14 +106,22 @@ function ServiceMap({
   const logName = replaceVariables(options.logDataSource ?? '');
   const logs = useMemo(() => findSource(logName), [logName]);
   const filter = replaceVariables(options.filter ?? '', undefined, matcherValue);
-  const { graph, metadata, scope, loading, error, notices, comparedWith } = useServiceMap(
-    source,
-    options,
-    view,
-    filter,
-    timeRange,
-    refresh
-  );
+  // The filters of the panel options apply to the caller or the callee, as the filters of the toolbar.
+  const own = replaceVariables(options.serviceFilter ?? '', undefined, matcherValue);
+  const filters = useMemo(() => [...parseMatchers(own), ...view.filters], [own, view.filters]);
+  const query = useMemo(() => ({ ...view, filters }), [view, filters]);
+  const {
+    graph: loaded,
+    metadata,
+    scope,
+    loading,
+    error,
+    notices,
+    comparedWith,
+  } = useServiceMap(source, options, query, filter, timeRange, refresh);
+
+  const minRate = options.minRate ?? 1;
+  const graph = useMemo(() => loaded && markQuiet(loaded, minRate), [loaded, minRate]);
 
   const limits = useMemo(
     () => ({
@@ -125,9 +136,15 @@ function ServiceMap({
   const logos = useLogos(options.logos ?? true, source, timeRange, metadata, graph);
   const { focus, selected } = view;
   const focusId = focus?.id;
+  const focusJob = focus?.job;
   const steps = focus?.steps;
   const focusNamespace = !!focus?.namespace;
-  const center = focusId === undefined ? undefined : graph?.services.get(focusId);
+  // The same service can run in more than one cluster.
+  const sameJob = useMemo(
+    () => (graph && focusJob ? [...graph.services.values()].filter((x) => jobOf(x) === focusJob) : []),
+    [graph, focusJob]
+  );
+  const center = focusId === undefined ? sameJob[0] : graph?.services.get(focusId);
   // The direct callers and callees are always related, so they do not need the traces.
   const { searching, names } = useSameTraces(
     traces,
@@ -137,20 +154,26 @@ function ServiceMap({
     !!focus?.namespace,
     center
   );
+  const hasFocus = !!focus;
   const focusDirection = focus?.direction;
   const focused = useMemo(
-    () => (graph && center && focusNamespace ? inNamespace(graph, center) : focusId === undefined ? [] : [focusId]),
-    [graph, center, focusId, focusNamespace]
+    () =>
+      graph && center && focusNamespace
+        ? inNamespace(graph, center)
+        : focusId === undefined
+          ? sameJob.map((x) => x.id)
+          : [focusId],
+    [graph, center, focusId, sameJob, focusNamespace]
   );
   const near = useMemo(() => {
-    if (!graph || focusId === undefined) {
+    if (!graph || !hasFocus) {
       return { graph, hidden: 0 };
     }
     const distance = searching ? 1 : (steps ?? 1);
     const all = focusOn(graph, focused, distance, focusDirection);
     const related = names ? focusOn(inTraces(graph, focused, names), focused, distance, focusDirection) : all;
     return { graph: related, hidden: all.services.size - related.services.size };
-  }, [graph, focused, focusId, steps, focusDirection, searching, names]);
+  }, [graph, focused, hasFocus, steps, focusDirection, searching, names]);
   // The search narrows the map only with "Only matches". A change of the text then also changes the map.
   const only = view.searchOnly ? view.search : '';
   const selectedClient = selected && ('service' in selected ? selected.service : selected.source);
@@ -168,9 +191,9 @@ function ServiceMap({
       scoped: folded.graph,
       entry: folded.entry,
       removed: folded.removed,
-      context: focusId === undefined ? contextOf(folded.graph, view.filters, only) : [],
+      context: hasFocus ? [] : contextOf(folded.graph, filters, only),
     };
-  }, [near, only, view.onlyErrors, view.filters, limits, focused, focusId, selectedClient]);
+  }, [near, only, view.onlyErrors, filters, limits, focused, hasFocus, selectedClient]);
   // A filter can hide the service where the problem starts, so the search for it uses all services.
   const origins = useMemo(() => (graph ? problemOrigins(graph, limits) : []), [graph, limits]);
   const marks = useMemo(
@@ -272,7 +295,7 @@ function ServiceMap({
         ? 'average of the last hour'
         : 'average of the time range',
     comparedWith ? `compared with ${comparedWith}` : '',
-    view.filters.length ? 'only the calls that match the filter' : '',
+    filters.length ? 'only the calls that match the filter' : '',
   ]
     .filter(Boolean)
     .join(', ');
@@ -304,7 +327,7 @@ function ServiceMap({
           range={timeRange}
           view={view}
           labels={metadata?.labels ?? NO_LABELS}
-          focusName={focusNamespace ? center?.namespace : center?.name}
+          focusName={focusNamespace ? center?.namespace : (center?.name ?? focusJob)}
           hidden={names && !searching ? near.hidden : undefined}
           found={found}
           explain={
@@ -317,7 +340,7 @@ function ServiceMap({
                   askAboutMap(
                     scoped,
                     limits,
-                    view.filters.map((f) => `${f.label}${f.operator}${f.value}`),
+                    filters.map((f) => `${f.label}${f.operator}${f.value}`),
                     {
                       from: timeRange.from.valueOf(),
                       to: timeRange.to.valueOf(),

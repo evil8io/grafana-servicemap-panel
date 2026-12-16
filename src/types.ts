@@ -19,6 +19,11 @@ export interface ServiceMapOptions {
   traceDataSource: string;
   logDataSource: string;
   filter: string;
+  /** Label matchers without the prefix of the caller or the callee. */
+  serviceFilter: string;
+  /** The service in the focus at the start, as in the label "job". */
+  focus: string;
+  focusSteps: number;
   histograms: Histograms;
   spanSource: SpanSource;
   spanNamespace: string;
@@ -29,6 +34,8 @@ export interface ServiceMapOptions {
   compare: Compare;
   values: Values;
   ignoreLongerThan: number;
+  /** Requests per second. */
+  minRate: number;
   warningErrors: number;
   criticalErrors: number;
   warningLatency: number;
@@ -61,11 +68,21 @@ export interface View {
   groups: GroupState;
   /**
    * With "namespace", the focus is on all services in the namespace of the service. With "mixed", the focus also contains
-   * services that are never in the same trace.
+   * services that are never in the same trace. Null removes the focus of the panel options.
    */
-  focus?: { id: string; steps: number; direction?: FocusDirection; namespace?: boolean; mixed?: boolean };
+  focus?: Focus | null;
   selected?: Selection;
 }
+export interface Focus {
+  /** The ID of a service, or the job from the panel options. */
+  id?: string;
+  job?: string;
+  steps: number;
+  direction?: FocusDirection;
+  namespace?: boolean;
+  mixed?: boolean;
+}
+
 /** The groups that the user opened or closed, by the titles from the outer group to the inner group. */
 export interface GroupState {
   all?: boolean;
@@ -85,6 +102,8 @@ export interface Stats {
   p95: number | null;
   /** All calls are longer than the limit of the panel, so the latency does not have a value. */
   long: boolean;
+  /** The service has fewer requests than the limit of the panel, so its errors and its latency are not a problem. */
+  quiet?: boolean;
 }
 
 export interface Change {

@@ -4,6 +4,7 @@ import {
   compareGraphs,
   groupStates,
   levelOf,
+  markQuiet,
   normalOf,
   NO_TABLES,
   problemOrigins,
@@ -244,6 +245,17 @@ describe('problemOrigins', () => {
         ['web', 'mail'],
       ])
     ).toEqual(['mail', 'db']);
+  });
+
+  it('ignores services with few requests', () => {
+    const total = [...Array(20).keys()].map((x) => row(`a/web${x}`, 'a/busy', 0.06));
+    total.push(row('a/web0', 'a/rare', 0.05));
+    const graph = build(total, { failed: total });
+    const names = (rate: number) => problemOrigins(markQuiet(graph, rate), limits).map((o) => o.service.name);
+    expect(names(0)).toEqual(['busy', 'rare']);
+    // The callers of "busy" have few calls each, but the service has many.
+    expect(names(0.1)).toEqual(['busy']);
+    expect(levelOf(named(markQuiet(graph, 0.1), 'rare'), limits)).toBe(1);
   });
 
   it('does not mix critical problems with warnings', () => {

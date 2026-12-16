@@ -1,5 +1,5 @@
 import { Filter, Identity } from '../types';
-import { label, Names } from './names';
+import { label, Names, normal } from './names';
 
 export const PREFIX = 'traces_service_graph_request';
 export const NAMESPACE = 'service_namespace';
@@ -22,6 +22,23 @@ export function selectors(names: Names, filters: Filter[], extra = ''): string[]
   const sides: Side[] = ['client', 'server'];
   const all = wanted.length ? sides.map((side) => wanted.map((f) => matcher(f, side))) : [[]];
   return all.map((list) => [...list, ...negative, extra.trim()].filter(Boolean).join(', '));
+}
+
+const MATCHER = /(?:"([^"]+)"|([a-zA-Z_][\w.]*))\s*(=~|!~|!=|=)\s*("(?:[^"\\]|\\.)*")/g;
+
+/** Reads label matchers such as team="a", zone=~"b|c". A matcher that accepts each value is not in the result. */
+export function parseMatchers(text: string): Filter[] {
+  return [...text.matchAll(MATCHER)].flatMap(([, quoted, plain, operator, raw]) => {
+    let value: string;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+    return operator === '=~' && value === '.*'
+      ? []
+      : [{ label: normal(quoted ?? plain), operator: operator as Filter['operator'], value }];
+  });
 }
 
 export function identitySelectors(names: Names, side: Side, identities: Identity[]): string[] {

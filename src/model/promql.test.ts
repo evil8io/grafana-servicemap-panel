@@ -1,4 +1,4 @@
-import { latency, matcherValue, selectors, sideLabels, sumRate } from './promql';
+import { latency, matcherValue, parseMatchers, selectors, sideLabels, sumRate } from './promql';
 import { inPath, namesOf } from './names';
 import { candidates, causeText, errorCauses } from './spanMetrics';
 
@@ -135,5 +135,24 @@ describe('names with dots', () => {
   it('escapes a name in the path of the API', () => {
     expect(inPath('service_version')).toBe('service_version');
     expect(inPath('service.version_x')).toBe('U__service_2e_version__x');
+  });
+});
+
+describe('parseMatchers', () => {
+  it('reads the matchers of the service filter', () => {
+    expect(
+      parseMatchers('team="a b", "k8s.cluster.name"=~"eu|us", zone=~".*", project_name!~"\\\\b(x\\\\.y)"')
+    ).toEqual([
+      { label: 'team', operator: '=', value: 'a b' },
+      { label: 'k8s_cluster_name', operator: '=~', value: 'eu|us' },
+      { label: 'project_name', operator: '!~', value: '\\b(x\\.y)' },
+    ]);
+    expect(parseMatchers('')).toEqual([]);
+    expect(parseMatchers('team=a')).toEqual([]);
+  });
+
+  it('keeps the value in the query', () => {
+    const [filter] = parseMatchers('team=~"a\\\\.b"');
+    expect(selectors(namesOf([]), [filter])).toEqual(['client_team=~"a\\\\.b"', 'server_team=~"a\\\\.b"']);
   });
 });
