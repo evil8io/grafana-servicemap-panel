@@ -10,7 +10,7 @@ const LANGUAGES: Record<string, string> = {
   elixir: 'elixir',
   erlang: 'erlang',
   go: 'go',
-  java: 'openjdk',
+  java: 'java',
   nodejs: 'nodedotjs',
   php: 'php',
   python: 'python',

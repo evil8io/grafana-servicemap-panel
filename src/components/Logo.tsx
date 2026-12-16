@@ -2,6 +2,7 @@ import React from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Icon, IconName, useStyles2 } from '@grafana/ui';
+import { JAVA } from './java';
 import {
   siAdyen,
   siAlibabacloud,
@@ -46,7 +47,6 @@ import {
   siNeo4j,
   siNodedotjs,
   siOkta,
-  siOpenjdk,
   siOpensearch,
   siOvh,
   siPaypal,
@@ -69,7 +69,13 @@ import {
   siZendesk,
 } from 'simple-icons';
 
-const ICONS = new Map(
+interface Shape {
+  title: string;
+  path: string;
+  viewBox?: string;
+}
+
+const ICONS = new Map<string, Shape>(
   [
     siAdyen,
     siAlibabacloud,
@@ -114,7 +120,6 @@ const ICONS = new Map(
     siNeo4j,
     siNodedotjs,
     siOkta,
-    siOpenjdk,
     siOpensearch,
     siOvh,
     siPaypal,
@@ -137,6 +142,7 @@ const ICONS = new Map(
     siZendesk,
   ].map((icon) => [icon.slug, icon])
 );
+ICONS.set('java', JAVA);
 
 /** A logo in the colour of the text, because red and orange show problems. Without a logo, shows the icon. */
 export function Logo({ name, icon, size = 16 }: { name?: string; icon: IconName; size?: number }) {
@@ -146,7 +152,14 @@ export function Logo({ name, icon, size = 16 }: { name?: string; icon: IconName;
   }
   const logo = ICONS.get(name);
   return logo ? (
-    <svg role="img" aria-label={logo.title} viewBox="0 0 24 24" width={size} height={size} className={s.logo}>
+    <svg
+      role="img"
+      aria-label={logo.title}
+      viewBox={logo.viewBox ?? '0 0 24 24'}
+      width={size}
+      height={size}
+      className={s.logo}
+    >
       <title>{logo.title}</title>
       <path d={logo.path} fill="currentColor" />
     </svg>

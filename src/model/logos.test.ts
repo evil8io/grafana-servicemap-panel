@@ -36,7 +36,7 @@ const logos = (groupBy: string[], rows: Row[]) => {
 describe('logosOf', () => {
   it('finds the languages, the databases, and the external systems', () => {
     expect(logos(['k8s_cluster_name'], info('gcp'))).toEqual({
-      cart: 'openjdk',
+      cart: 'java',
       'users-db': 'mysql',
       'redis-sessions': 'redis',
       orders: 'apachekafka',
