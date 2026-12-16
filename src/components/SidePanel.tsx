@@ -5,6 +5,7 @@ import { config } from '@grafana/runtime';
 import { Button, Icon, IconButton, LinkButton, ScrollContainer, useStyles2, useTheme2 } from '@grafana/ui';
 import { Source } from '../data/api';
 import {
+  graphQueries,
   serviceSelectors,
   useAttributes,
   useApp,
@@ -18,6 +19,7 @@ import {
 import { Metadata } from '../data/useServiceMap';
 import { Limits, severity } from '../model/graph';
 import { ServiceEvent } from '../model/events';
+import { askAboutRelation, askAboutService, Facts } from '../model/explain';
 import { normal } from '../model/names';
 import { relationSelectors } from '../model/promql';
 import {
@@ -31,6 +33,7 @@ import {
 import { exploreUrl, jobOf, logLabels, logql, logsDrilldownUrl, TRACES_APP, tracesDrilldownUrl } from '../model/links';
 import { Call, EdgeData, Selection, Service, ServiceGraph, ServiceMapOptions, Stats } from '../types';
 import { ICONS } from './Elements';
+import { ExplainButton } from './ExplainButton';
 import { latencyText, rateText, shareText } from './format';
 import { Graph } from './Graph';
 import { eventColor, problemText } from './theme';
@@ -87,11 +90,13 @@ function Header({
   icon,
   title,
   sub,
+  explain,
   onClose,
 }: {
   icon?: Service['kind'];
   title: React.ReactNode;
   sub: string;
+  explain?: React.ReactNode;
   onClose: () => void;
 }) {
   const s = useStyles2(styles);
@@ -102,6 +107,7 @@ function Header({
         <div className={s.headerTitle}>{title}</div>
         {sub && <div className={s.sub}>{sub}</div>}
       </div>
+      {explain}
       <IconButton name="times" size="lg" tooltip="Close the details" onClick={onClose} />
     </div>
   );
@@ -240,11 +246,13 @@ function Exceptions({
   timeZone,
   attributes,
   service,
-  traceql,
-}: Pick<Common, 'traces' | 'range' | 'timeZone' | 'attributes'> & { service: Service; traceql: string }) {
+  found: { value, error },
+}: Pick<Common, 'traces' | 'range' | 'timeZone' | 'attributes'> & {
+  service: Service;
+  found: ReturnType<typeof useExceptions>;
+}) {
   const s = useStyles2(styles);
   const [all, setAll] = useState(false);
-  const { value, error } = useExceptions(traces, range, traceql);
   if (!traces || (!error && !value?.length)) {
     return null;
   }
@@ -358,6 +366,12 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+const facts = (c: Common, own: string[], virtual: boolean, errorTraces: string): Facts => ({
+  from: c.range.from.valueOf(),
+  to: c.range.to.valueOf(),
+  queries: { ...graphQueries(c.metadata, own, virtual, '5m'), ...(c.traces ? { errorTraces } : {}) },
+});
+
 function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const s = useStyles2(styles);
   const theme = useTheme2();
@@ -365,6 +379,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const { value: info } = useInfo(c.source, c.range, c.metadata, service);
   const { value: events } = useEvents(c.source, c.range, service, info);
   const { matchers } = serviceSelectors(c.metadata.names, service);
+  const exceptions = useExceptions(c.traces, c.range, serviceExceptions(service, c.attributes));
   const failed = causes.value?.reduce((sum, x) => sum + x.rate, 0) ?? 0;
   const first = (c.options.firstLabels ?? []).map(normal);
   const order = (name: string) => (first.includes(name) ? first.indexOf(name) : first.length);
@@ -383,6 +398,28 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         icon={service.kind}
         title={service.name}
         sub={[KIND_TEXT[service.kind], service.namespace].filter(Boolean).join(', ')}
+        explain={
+          c.options.assistant !== 'off' && (
+            <ExplainButton
+              tooltip="Explain with Grafana Assistant"
+              sources={[c.source, c.traces, c.logs]}
+              ask={() =>
+                askAboutService(c.graph, service, {
+                  ...facts(
+                    c,
+                    matchers,
+                    service.kind !== 'service' || service.rate === null,
+                    serviceQuery(service, true, c.options.peerAttributes ?? [], c.attributes)
+                  ),
+                  errors: causes.value,
+                  exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
+                  events,
+                  labels: info?.labels,
+                })
+              }
+            />
+          )
+        }
         onClose={() => c.onSelect(undefined)}
       />
       <div className={s.links}>
@@ -416,7 +453,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
           ))}
         </Section>
       )}
-      <Exceptions {...c} service={service} traceql={serviceExceptions(service, c.attributes)} />
+      <Exceptions {...c} service={service} found={exceptions} />
       <Graphs
         {...c}
         matchers={matchers}
@@ -490,7 +527,9 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const s = useStyles2(styles);
   const source = c.graph.services.get(call.source)!;
   const target = c.graph.services.get(call.target)!;
+  const matchers = relationSelectors(c.metadata.names, source.identities, target.identities);
   const peers = c.options.peerAttributes ?? [];
+  const exceptions = useExceptions(c.traces, c.range, relationExceptions(source, target, peers, c.attributes));
   const name = (x: Service) => (
     <button type="button" className={s.name} onClick={() => c.onSelect({ service: x.id })}>
       {x.name}
@@ -513,6 +552,25 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
           </>
         }
         sub={[source.namespace, target.namespace].filter(Boolean).join(' → ')}
+        explain={
+          c.options.assistant !== 'off' && (
+            <ExplainButton
+              tooltip="Explain with Grafana Assistant"
+              sources={[c.source, c.traces, c.logs]}
+              ask={() =>
+                askAboutRelation(c.graph, call, {
+                  ...facts(
+                    c,
+                    matchers,
+                    target.kind !== 'service',
+                    relationQuery(source, target, true, peers, c.attributes)
+                  ),
+                  exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
+                })
+              }
+            />
+          )
+        }
         onClose={() => c.onSelect(undefined)}
       />
       <div className={s.links}>
@@ -526,16 +584,8 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
         <CustomLinks target="relation" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
       </div>
       <Values stats={call} limits={c.limits} />
-      <Exceptions
-        {...c}
-        service={target.kind === 'service' ? target : source}
-        traceql={relationExceptions(source, target, peers, c.attributes)}
-      />
-      <Graphs
-        {...c}
-        matchers={relationSelectors(c.metadata.names, source.identities, target.identities)}
-        virtual={target.kind !== 'service'}
-      />
+      <Exceptions {...c} service={target.kind === 'service' ? target : source} found={exceptions} />
+      <Graphs {...c} matchers={matchers} virtual={target.kind !== 'service'} />
     </>
   );
 }

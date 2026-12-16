@@ -1,4 +1,5 @@
 import { buildServiceGraph, buildVisibleGraph, compareGraphs, NO_TABLES, Row, Tables } from './graph';
+import { askAboutService, deepestProblems } from './explain';
 import { focusOn, inNamespace, inTraces, matches, onlyErrors } from './scope';
 
 const limits = { warning: 1, critical: 5 };
@@ -233,6 +234,20 @@ describe('scope', () => {
       'report',
       'user',
     ]);
+  });
+
+  it('gives the Assistant the deepest services with errors', () => {
+    const total = [row('a/web', 'a/api', 10), row('a/api', 'a/db-proxy', 10), row('a/api', 'a/cache', 10)];
+    const failed = [row('a/web', 'a/api', 2), row('a/api', 'a/db-proxy', 3)];
+    const shop = build(total, { failed });
+    expect(deepestProblems(shop, limits).map((s) => s.name)).toEqual(['db-proxy']);
+    const { data } = askAboutService(shop, named(shop, 'api'), { from: 0, to: 60000 });
+    expect(data).toMatchObject({
+      service: { name: 'api', errorPercent: 20 },
+      callers: [{ from: 'a/web', to: 'a/api' }],
+      callees: [{ to: 'a/db-proxy', errorPercent: 30 }, { to: 'a/cache' }],
+      timeRange: { from: '1970-01-01T00:00:00.000Z' },
+    });
   });
 
   it('keeps only the relations with errors', () => {

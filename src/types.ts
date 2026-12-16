@@ -27,6 +27,7 @@ export interface ServiceMapOptions {
   peerAttributes: string[];
   firstLabels: string[];
   links: LinkOption[];
+  assistant: 'on' | 'withoutExceptions' | 'off';
 }
 
 export type Operator = '=' | '!=' | '=~' | '!~';

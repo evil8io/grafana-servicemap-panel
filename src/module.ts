@@ -176,6 +176,21 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       category: details,
       defaultValue: [],
     })
+    .addRadio({
+      path: 'assistant',
+      name: 'Explain with AI',
+      description:
+        'Sends the facts of the panel to the Grafana Assistant. They can contain exception messages and stack traces.',
+      category: details,
+      defaultValue: 'on',
+      settings: {
+        options: [
+          { value: 'on', label: 'On' },
+          { value: 'withoutExceptions', label: 'Without exceptions' },
+          { value: 'off', label: 'Off' },
+        ],
+      },
+    })
     .addCustomEditor({
       id: 'links',
       path: 'links',

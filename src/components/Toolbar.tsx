@@ -42,6 +42,8 @@ interface Props {
   focusName?: string;
   /** The traces show which services belong to the same requests. */
   canTrace: boolean;
+  /** The button for the Grafana Assistant. */
+  explain?: React.ReactNode;
   onChange: (patch: Partial<View>) => void;
   onFind: () => void;
   onOpenAll: () => void;
@@ -56,6 +58,7 @@ export function Toolbar({
   labels,
   focusName,
   canTrace,
+  explain,
   onChange,
   onFind,
   onOpenAll,
@@ -170,6 +173,7 @@ export function Toolbar({
       <Button variant="secondary" fill="text" onClick={onCloseAll}>
         Close all
       </Button>
+      {explain}
     </>
   );
   const reduced = view.filters.length > 0 || view.onlyErrors || !!view.focus;

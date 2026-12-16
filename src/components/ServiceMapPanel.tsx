@@ -8,10 +8,12 @@ import { findSource } from '../data/api';
 import { useSameTraces } from '../data/useDetails';
 import { useServiceMap } from '../data/useServiceMap';
 import { buildVisibleGraph } from '../model/graph';
+import { askAboutMap } from '../model/explain';
 import { matcherValue } from '../model/promql';
 import { focusOn, inNamespace, inTraces, onlyErrors } from '../model/scope';
 import { defaultView, fromParam, toParam } from '../model/urlState';
 import { EdgeData, ServiceMapOptions, View } from '../types';
+import { ExplainButton } from './ExplainButton';
 import { MapHandle, MapView } from './MapView';
 import { SIDE_WIDTH, SidePanel } from './SidePanel';
 import { Toolbar } from './Toolbar';
@@ -194,6 +196,23 @@ function ServiceMap({
           labels={metadata?.labels ?? NO_LABELS}
           focusName={focusNamespace ? center?.namespace : center?.name}
           canTrace={!!traces}
+          explain={
+            scoped &&
+            options.assistant !== 'off' && (
+              <ExplainButton
+                tooltip="Explain the problems on the map with Grafana Assistant"
+                sources={[source, traces, logs]}
+                ask={() =>
+                  askAboutMap(
+                    scoped,
+                    limits,
+                    view.filters.map((f) => `${f.label}${f.operator}${f.value}`),
+                    { from: timeRange.from.valueOf(), to: timeRange.to.valueOf() }
+                  )
+                }
+              />
+            )
+          }
           onChange={change}
           onFind={() => map.current?.findNext()}
           onOpenAll={() => toggleAll(true)}

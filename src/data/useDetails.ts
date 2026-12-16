@@ -60,13 +60,21 @@ export const serviceSelectors = (names: Names, s: Service) =>
     ? { side: 'client' as const, matchers: identitySelectors(names, 'client', s.identities) }
     : { side: 'server' as const, matchers: identitySelectors(names, 'server', s.identities) };
 
-export function useGraphs(source: Source, range: TimeRange, metadata: Metadata, own: string[], virtual: boolean) {
+/** The queries for the throughput, the error share, and the latency of a service or a relation. */
+export function graphQueries(metadata: Metadata, own: string[], virtual: boolean, interval = '$__rate_interval') {
   const matchers = both(own, metadata.filter);
-  const window = { range: '$__rate_interval' };
+  const window = { range: interval };
   const total = sumRate('total', matchers, window);
   const failed = sumRate('failed_total', matchers, window);
-  const exprs = { rate: total, errors: `100 * (${failed} or ${total} * 0) / ${total}` };
-  const p95 = latency(virtual ? 'client' : 'server', matchers, window, [], metadata.latency);
+  return {
+    rate: total,
+    errors: `100 * (${failed} or ${total} * 0) / ${total}`,
+    p95: latency(virtual ? 'client' : 'server', matchers, window, [], metadata.latency),
+  };
+}
+
+export function useGraphs(source: Source, range: TimeRange, metadata: Metadata, own: string[], virtual: boolean) {
+  const { p95, ...exprs } = graphQueries(metadata, own, virtual);
   return useAsync<Graphs>(JSON.stringify([source, exprs, p95, range.from.valueOf(), range.to.valueOf()]), async () => {
     const points = { points: 120 };
     // The other graphs are also useful when the data source does not support the latency query.

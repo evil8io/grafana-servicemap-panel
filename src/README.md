@@ -134,6 +134,12 @@ The restart metrics come from kube-state-metrics. To find the pods of a service,
 - The links limit the search to the group of the service, if the traces and logs have the same label.
 - Repeated panels share one view, because Grafana gives them the same panel ID.
 
+## Explain with AI (optional)
+
+With the [Grafana Assistant](https://grafana.com/docs/grafana-cloud/platform/grafana-assistant/), the panel has a sparkle button in the toolbar and in the side panel. It opens the Assistant with a question, the facts on the screen, and your data sources. Nothing is sent before you send the question.
+
+The facts can contain exception messages and stack traces. Select "Without exceptions" or "Off" in the panel option "Explain with AI" if you do not want that. A self-managed Grafana needs a connection to a Grafana Cloud stack for the Assistant.
+
 ## Links
 
 Add your own links to the side panel with "Links". Use these variables in the title or the URL:
