@@ -24,7 +24,7 @@ import {
   searchNames,
 } from '../model/scope';
 import { defaultView, fromParam, toParam } from '../model/urlState';
-import { EdgeData, ServiceMapOptions, View } from '../types';
+import { EdgeData, ProblemKind, ServiceMapOptions, View } from '../types';
 import { ExplainButton } from './ExplainButton';
 import { ListView } from './ListView';
 import { MapHandle, MapView } from './MapView';
@@ -169,7 +169,10 @@ function ServiceMap({
     };
   }, [near, only, view.onlyErrors, view.filters, limits, focused, focusId, selectedClient]);
   // A filter can hide the service where the problem starts, so the search for it uses all services.
-  const origins = useMemo(() => (graph ? problemOrigins(graph, limits) : new Map()), [graph, limits]);
+  const origins = useMemo(
+    () => (graph ? problemOrigins(graph, limits) : new Map<string, ProblemKind>()),
+    [graph, limits]
+  );
   const marks = useMemo(
     () => (scoped ? marksOf(scoped, { origins, events, alerts, entry, context }) : new Map()),
     [scoped, origins, events, alerts, entry, context]
@@ -283,7 +286,12 @@ function ServiceMap({
                     scoped,
                     limits,
                     view.filters.map((f) => `${f.label}${f.operator}${f.value}`),
-                    { from: timeRange.from.valueOf(), to: timeRange.to.valueOf() },
+                    {
+                      from: timeRange.from.valueOf(),
+                      to: timeRange.to.valueOf(),
+                      recent: view.values === 'recent' ? recentSeconds(timeRange) : undefined,
+                    },
+                    [...origins].map(([id, kind]) => ({ service: graph!.services.get(id)!, kind })),
                     marks,
                     comparedWith
                   )
@@ -365,6 +373,7 @@ function ServiceMap({
             limits={limits}
             replaceVariables={replaceVariables}
             marks={marks}
+            recent={view.values === 'recent' ? recentSeconds(timeRange) : undefined}
             onChangeTimeRange={onChangeTimeRange}
             onSelect={select}
             onFocus={(target, namespace) =>

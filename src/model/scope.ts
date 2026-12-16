@@ -104,6 +104,31 @@ export function onlySearch(graph: ServiceGraph, search: string): ServiceGraph {
 }
 
 /**
+ * The result of a simple regular expression: names separated by "|", with an optional ".*" at the start or the end.
+ * Another expression does not have a result, because JavaScript can need minutes for an expression that Prometheus runs
+ * in no time, and the expression can come from a URL.
+ */
+export function simpleRegex(pattern: string, value: string): boolean | undefined {
+  const parts = pattern.replace(/^\((.*)\)$/, '$1').split('|');
+  if (!parts.every((p) => /^(\.\*)?([\w\-/: ]|\\\.)*(\.\*)?$/.test(p))) {
+    return undefined;
+  }
+  return parts.some((p) => {
+    const start = p.startsWith('.*');
+    const rest = start ? p.slice(2) : p;
+    const end = rest.endsWith('.*') && !rest.endsWith('\\.*');
+    const text = (end ? rest.slice(0, -2) : rest).replaceAll('\\.', '.');
+    return start && end
+      ? value.includes(text)
+      : start
+        ? value.endsWith(text)
+        : end
+          ? value.startsWith(text)
+          : value === text;
+  });
+}
+
+/**
  * True when the service matches the filters of the query. The metrics of the map contain only the labels of the groups, so
  * a filter on another label does not have an answer. Then the service counts as a match.
  */
@@ -116,14 +141,7 @@ export function matchesFilters(s: Service, filters: Filter[]): boolean {
         if (value === undefined) {
           return true;
         }
-        if (f.operator === '=') {
-          return value === f.value;
-        }
-        try {
-          return new RegExp(`^(?:${f.value})$`).test(value);
-        } catch {
-          return true;
-        }
+        return f.operator === '=' ? value === f.value : (simpleRegex(f.value, value) ?? true);
       })
     );
 }

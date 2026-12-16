@@ -28,20 +28,31 @@ describe('marks', () => {
     const versions = versionsOfServices(jobs, [
       series('eu', '1', [1, 1, 1]),
       series('us', '1', [1, 1, null]),
+      series('us', '10', [null, null, 1]),
       series('us', '2', [null, 1, 1]),
     ]);
     expect([...versions].map(([id, list]) => [placeOf(id), list])).toEqual([
-      ['us/cart', [{ time: 2, kind: 'version', text: 'Version 2' }]],
+      [
+        'us/cart',
+        [
+          { time: 2, kind: 'version', text: 'Version 2' },
+          { time: 3, kind: 'version', text: 'Version 10' },
+        ],
+      ],
     ]);
   });
 
   it('finds the service of a pod that restarted', () => {
     const pod = { k8s_pod_name: 'cart-1', k8s_namespace_name: 'k8s-shop', job: 'shop/cart', cluster: 'eu' };
-    const restart = { namespace: 'k8s-shop', pod: 'cart-1', value: 2.1 };
-    const oom = { namespace: 'k8s-shop', pod: 'cart-1', value: 1 };
-    const events = restartsOfServices(jobs, [pod], [restart], [oom], 9);
+    const series = (values: number[], more = {}) => ({
+      labels: { namespace: 'k8s-shop', pod: 'cart-1', container: 'app', ...more },
+      times: [1, 2, 3],
+      values,
+    });
+    const restarts = [series([4, 4, 6]), series([0, 1, 1], { cluster: 'us' })];
+    const events = restartsOfServices(jobs, [{ ...pod, value: 1 }], restarts, [series([0, 0, 1])]);
     expect([...events].map(([id, list]) => [placeOf(id), list])).toEqual([
-      ['eu/cart', [{ time: 9, kind: 'oom', text: '2 restarts, out of memory: cart-1' }]],
+      ['eu/cart', [{ time: 3, kind: 'oom', text: 'Out of memory: app in cart-1' }]],
     ]);
   });
 

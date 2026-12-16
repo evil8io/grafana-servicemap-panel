@@ -22,6 +22,7 @@ import {
   onlyProblems,
   onlySearch,
   searchNames,
+  simpleRegex,
 } from './scope';
 
 const limits = { warning: 1, critical: 5, slow: 1.5, verySlow: 3 };
@@ -228,6 +229,15 @@ describe('problemOrigins', () => {
     ).toEqual(['price']);
   });
 
+  it('ignores a single failed call of a new relation', () => {
+    const total = [row('a/web', 'a/api', 10), row('a/api', 'a/db', 10)];
+    const failed = total.map((r) => ({ ...r, value: 1 }));
+    const rare = row('a/web', 'a/rare', 2 / 300);
+    const now = build([...total, rare], { failed: [...failed, { ...rare, value: 1 / 300 }] });
+    const graph = compareGraphs(now, build(total, { failed }), 300);
+    expect([...problemOrigins(graph, limits).keys()]).toEqual([named(graph, 'db').id]);
+  });
+
   it('finds a slow database below slow services', () => {
     const total = [row('a/web', 'a/api', 10), row('a/api', 'users', 10, { connection_type: 'database' })];
     const at = (x: number, y: number) => ({
@@ -339,7 +349,8 @@ describe('scope', () => {
     const total = [row('a/web', 'a/api', 10), row('a/api', 'a/db-proxy', 10), row('a/api', 'a/cache', 10)];
     const failed = [row('a/web', 'a/api', 2), row('a/api', 'a/db-proxy', 3)];
     const shop = build(total, { failed });
-    expect(askAboutMap(shop, limits, [], { from: 0, to: 60000 }).data).toMatchObject({
+    const origins = [...problemOrigins(shop, limits)].map(([id, kind]) => ({ service: shop.services.get(id)!, kind }));
+    expect(askAboutMap(shop, limits, [], { from: 0, to: 60000 }, origins).data).toMatchObject({
       servicesWhereProblemsStart: [{ name: 'a/db-proxy', problem: 'errors', errorPercent: 30 }],
     });
     const { data } = askAboutService(shop, named(shop, 'api'), { from: 0, to: 60000 });
@@ -375,6 +386,15 @@ describe('scope', () => {
     expect(filter('service', '=~', 'o.*')).toBe(3);
     expect(filter('service', '!=', 'one')).toBe(0);
     expect(filter('team', '=', 'x')).toBe(0);
+  });
+
+  it('runs only simple regular expressions', () => {
+    expect(simpleRegex('cart|web.*', 'web-1')).toBe(true);
+    expect(simpleRegex('cart|web.*', 'my-web')).toBe(false);
+    expect(simpleRegex('.*web.*', 'my-web-1')).toBe(true);
+    expect(simpleRegex('(a\\.b|c)', 'a.b')).toBe(true);
+    expect(simpleRegex('a.b', 'a.b')).toBeUndefined();
+    expect(simpleRegex('(.*.*.*.*)*x|.*', 'checkout-service')).toBeUndefined();
   });
 
   it('replaces the lines of a client with many calls by marks', () => {

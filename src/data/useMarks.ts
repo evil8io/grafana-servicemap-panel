@@ -43,29 +43,51 @@ export async function loadVersions(
 }
 
 async function loadRestarts(source: Source, range: TimeRange, jobs: Map<string, Service[]>) {
+  const none = new Map<string, ServiceEvent[]>();
   const seconds = Math.max(60, Math.round((range.to.valueOf() - range.from.valueOf()) / 1000));
-  const names = namesOf(await labelNames(source, range, RESTARTS));
-  if (!names.size || !jobs.size) {
-    return new Map<string, ServiceEvent[]>();
+  const info = `{${INFO}${jobMatcher([...jobs.keys()])}}`;
+  const [names, infoNames] = await Promise.all([
+    labelNames(source, range, RESTARTS).then(namesOf),
+    labelNames(source, range, info).then(namesOf),
+  ]);
+  if (!names.size || !jobs.size || !infoNames.has('k8s_pod_name') || !infoNames.has('k8s_namespace_name')) {
+    return none;
+  }
+  // The metric store can contain the pods of many other systems, so the namespaces of the services limit the query.
+  const namespace = label(infoNames, 'k8s_namespace_name');
+  const found = await query(source, range, {
+    namespaces: `count by (${namespace}) (last_over_time(${info}[${seconds}s]))`,
+  });
+  const namespaces = toRows(found.namespaces).flatMap((r) =>
+    r.k8s_namespace_name ? [String(r.k8s_namespace_name)] : []
+  );
+  if (!namespaces.length) {
+    return none;
   }
   const by = ['namespace', 'pod', ...groupLabels(jobs, names)].join(', ');
-  const result = await query(source, range, {
-    restarts: `sum by (${by}) (increase(${RESTARTS}[${seconds}s])) > 0.5`,
-  });
-  const restarts = toRows(result.restarts).slice(0, MAX_PODS);
-  if (!restarts.length) {
-    return new Map<string, ServiceEvent[]>();
+  const increase = `sum by (${by}) (increase(${RESTARTS}{namespace=~${regex(namespaces)}}[${seconds}s]))`;
+  const restarted = toRows((await query(source, range, { restarts: `topk(${MAX_PODS}, ${increase} > 0.5)` })).restarts);
+  if (!restarted.length) {
+    return none;
   }
-  const pods = regex(restarts.map((r) => String(r.pod)));
-  const info = namesOf(await labelNames(source, range, `{${INFO}${jobMatcher([...jobs.keys()])}}`));
-  if (!info.has('k8s_pod_name')) {
-    return new Map<string, ServiceEvent[]>();
-  }
-  const rows = await query(source, range, {
-    pods: `last_over_time({${INFO}, ${label(info, 'k8s_pod_name')}=~${pods}}[${seconds}s])`,
-    oom: `max by (namespace, pod) (last_over_time(${LAST_REASON}{pod=~${pods}, reason="OOMKilled"}[${seconds}s]))`,
-  });
-  return restartsOfServices(jobs, toRows(rows.pods), restarts, toRows(rows.oom), range.to.valueOf());
+  const pods = regex(restarted.map((r) => String(r.pod)));
+  const own = `namespace=~${regex(namespaces)}, pod=~${pods}`;
+  const series = ['container', by].join(', ');
+  const [rows, graphs] = await Promise.all([
+    query(source, range, {
+      pods: `last_over_time({${INFO}, ${label(infoNames, 'k8s_pod_name')}=~${pods}}[${seconds}s])`,
+    }),
+    query(
+      source,
+      range,
+      {
+        restarts: `max by (${series}) (${RESTARTS}{${own}})`,
+        oom: `max by (${series}) (${LAST_REASON}{${own}, reason="OOMKilled"})`,
+      },
+      { points: 120 }
+    ),
+  ]);
+  return restartsOfServices(jobs, toRows(rows.pods), toSeries(graphs.restarts), toSeries(graphs.oom));
 }
 
 const loadAlerts = async (source: Source, range: TimeRange, graph: ServiceGraph) =>
@@ -94,7 +116,12 @@ export function useMarks(source: Source | undefined, range: TimeRange, graph?: S
     ]).then(([versions, restarts, alerts]) => {
       if (current) {
         const events = new Map<string, ServiceEvent[]>(versions);
-        restarts.forEach((list, id) => events.set(id, [...(events.get(id) ?? []), ...list]));
+        restarts.forEach((list, id) =>
+          events.set(
+            id,
+            [...(events.get(id) ?? []), ...list].sort((a, b) => a.time - b.time)
+          )
+        );
         setMarks({ events, alerts });
       }
     });

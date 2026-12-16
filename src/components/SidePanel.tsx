@@ -68,6 +68,8 @@ interface Common {
   options: ServiceMapOptions;
   limits: Limits;
   marks: Map<string, Marks>;
+  /** The seconds at the end of the time range that the values are from. */
+  recent?: number;
   replaceVariables: InterpolateFunction;
   onChangeTimeRange: (range: AbsoluteTimeRange) => void;
   onSelect: (selection: Selection | undefined) => void;
@@ -464,6 +466,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 const facts = (c: Common, own: string[], virtual: boolean, errorTraces: string): Facts => ({
   from: c.range.from.valueOf(),
   to: c.range.to.valueOf(),
+  recent: c.recent,
   queries: { ...graphQueries(c.metadata, own, virtual, '5m'), ...(c.traces ? { errorTraces } : {}) },
 });
 
@@ -543,7 +546,13 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         <LogLink logs={c.logs} range={c.range} found={logs} title="Logs" />
         <CustomLinks target="service" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
       </div>
-      <Values stats={service.rate === null ? { ...service, rate: service.out } : service} limits={c.limits} />
+      <Values
+        // The earlier values do not contain the outgoing calls.
+        stats={
+          service.rate === null ? { ...service, rate: service.out, average: undefined, change: undefined } : service
+        }
+        limits={c.limits}
+      />
       <Findings service={service} marks={c.marks.get(service.id)} limits={c.limits} />
       <Relations title="Callees" calls={callees} side="target" {...c} />
       <Relations title="Callers" calls={callers} side="source" {...c} />

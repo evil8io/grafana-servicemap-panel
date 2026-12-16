@@ -39,3 +39,7 @@ npm run e2e # needs the running demo
 | `.config/`        | Build configuration from `@grafana/create-plugin`. Do not change it by hand |
 
 Both README files have the same text. Grafana shows `src/README.md` in the plugin catalog.
+
+## Release
+
+Use a [conventional commit](https://www.conventionalcommits.org/) title for your pull request, for example `fix: keep the selection after a refresh`. After a merge, release-please updates the release pull request. The merge of that pull request creates the release with the plugin as a zip file.

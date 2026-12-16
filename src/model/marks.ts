@@ -1,6 +1,6 @@
 import type { Series } from '../data/api';
 import { FiringAlert, Service, ServiceGraph } from '../types';
-import { inSameGroup, ServiceEvent, versionEvents } from './events';
+import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from './events';
 import { Row } from './graph';
 import { jobOf } from './links';
 
@@ -29,47 +29,37 @@ export function versionsOfServices(jobs: Map<string, Service[]>, series: Series[
   return events;
 }
 
-export interface PodRestart {
-  namespace: string;
-  pod: string;
-  count: number;
-  oom: boolean;
-}
-
 /** The rows of target_info show the service of each pod. */
 export function restartsOfServices(
   jobs: Map<string, Service[]>,
   pods: Row[],
-  restarts: Row[],
-  oom: Row[],
-  time: number
+  restarts: Series[],
+  oom: Series[]
 ): Map<string, ServiceEvent[]> {
-  const key = (namespace: unknown, pod: unknown) => JSON.stringify([namespace, pod]);
-  const killed = new Set(oom.filter((r) => Number(r.value) > 0).map((r) => key(r.namespace, r.pod)));
-  const events = new Map<string, ServiceEvent[]>();
-  restarts.forEach((r) => {
-    const services = new Set(
-      pods
-        .filter(
-          (p) =>
-            p.k8s_pod_name === r.pod &&
-            p.k8s_namespace_name === r.namespace &&
-            inSameGroup(r, p as Record<string, string>)
-        )
+  const byPod = new Map<string, Row[]>();
+  pods.forEach((p) => add(byPod, JSON.stringify([p.k8s_namespace_name, p.k8s_pod_name]), [p]));
+  // The same pod name can exist in two clusters, so the labels of the groups must also match.
+  const servicesOf = ({ labels }: Series) => [
+    ...new Set(
+      (byPod.get(JSON.stringify([labels.namespace, labels.pod])) ?? [])
         .flatMap((p) => find(jobs, p))
-    );
-    const isOom = killed.has(key(r.namespace, r.pod));
-    const count = Math.max(1, Math.round(Number(r.value)));
-    services.forEach((s) =>
-      add(events, s.id, [
-        {
-          time,
-          kind: isOom ? 'oom' : 'restart',
-          text: `${count} ${count === 1 ? 'restart' : 'restarts'}${isOom ? ', out of memory' : ''}: ${r.pod}`,
-        },
-      ])
-    );
-  });
+        .filter((s) => inSameGroup(labels, s.identities[0].labels))
+    ),
+  ];
+  const group = (list: Series[]) => {
+    const own = new Map<string, Series[]>();
+    list.forEach((s) => servicesOf(s).forEach((service) => add(own, service.id, [s])));
+    return own;
+  };
+  const killed = group(oom);
+  const events = new Map<string, ServiceEvent[]>();
+  group(restarts).forEach((list, id) =>
+    add(
+      events,
+      id,
+      restartEvents(list, killed.get(id) ?? []).sort((a, b) => a.time - b.time)
+    )
+  );
   return events;
 }
 

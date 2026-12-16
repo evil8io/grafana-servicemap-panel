@@ -55,8 +55,8 @@ export function Legend({ limits, onClose }: { limits: Limits; onClose: () => voi
         </tbody>
       </table>
       <p>
-        Errors at the same level as in the earlier period count one level less. &quot;Errors start here&quot; marks a
-        service with a problem that does not call another service with a problem.
+        Errors that did not at least double since the earlier period count one level less. &quot;Errors start here&quot;
+        marks a service with a problem that does not call another service with a problem.
       </p>
       <p>A wider line has more calls. A dashed card is a neighbour of the services that match the filters.</p>
     </div>

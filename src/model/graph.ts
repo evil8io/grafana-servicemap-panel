@@ -355,7 +355,7 @@ export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph, seconds:
             : 1;
     return {
       isNew: !old,
-      errors: !!old && share - oldShare >= 1 && share >= 2 * oldShare && s.failed * seconds >= MIN_FAILED,
+      errors: share - oldShare >= 1 && share >= 2 * oldShare && s.failed * seconds >= MIN_FAILED && (!!old || enough),
       slower,
       earlier: old && statsOf(old),
     };
@@ -406,11 +406,14 @@ export function problemOrigins(graph: ServiceGraph, limits: Limits): Map<string,
         return first;
       });
   };
-  const isNew = (c: Call) =>
-    !!c.change && (slowLevel(c, limits) > 1 || ((c.change.errors || c.change.isNew) && severity(c, limits) > 1));
+  const isNew = (c: Call) => !!c.change && (slowLevel(c, limits) > 1 || (c.change.errors && severity(c, limits) > 1));
   const changed = others.filter(isNew);
   // Without a new problem, only services with many errors count. Their problem is possibly older than the earlier period.
-  const isFailing = (c: Call) => levelOf(c, limits) > 1 && levelOf(graph.services.get(c.target)!, limits) > 1;
+  // A new relation with only a few calls does not show a problem.
+  const isFailing = (c: Call) =>
+    levelOf(c, limits) > 1 &&
+    levelOf(graph.services.get(c.target)!, limits) > 1 &&
+    !(c.change?.isNew && !c.change.errors);
   const calls = changed.length ? changed : others.filter(isFailing);
   return new Map(
     deepest(calls).map((id) => {

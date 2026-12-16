@@ -13,6 +13,30 @@
 
 To ignore very long calls in native histograms, you need Prometheus 3.11 or later, or a recent Mimir. On an older version, set "Ignore calls longer than" to 0.
 
+## Install the plugin
+
+The plugin is not in the Grafana catalog yet, so it does not have a signature. To install it:
+
+1. Download the zip file of the [latest release](https://github.com/evil8io/grafana-servicemap-panel/releases/latest).
+2. Extract it into the plugin directory of Grafana, for example `/var/lib/grafana/plugins`.
+3. Allow the plugin in the Grafana configuration:
+
+   ```ini
+   [plugins]
+   allow_loading_unsigned_plugins = evil8io-servicemap-panel
+   ```
+
+4. Restart Grafana.
+
+With the Grafana container image, you can use environment variables instead:
+
+```bash
+GF_PLUGINS_PREINSTALL_SYNC=evil8io-servicemap-panel@<version>@https://github.com/evil8io/grafana-servicemap-panel/releases/download/v<version>/evil8io-servicemap-panel-<version>.zip
+GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=evil8io-servicemap-panel
+```
+
+Grafana Cloud does not load plugins without a signature.
+
 ## Set up the panel
 
 1. Add a panel and select the visualization "Service map".

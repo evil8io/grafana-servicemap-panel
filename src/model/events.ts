@@ -22,7 +22,8 @@ export function versionEvents(series: Series[]): ServiceEvent[] {
   const start = Math.min(...first.values());
   return [...first]
     .filter(([, time]) => time > start)
-    .map(([version, time]) => ({ time, kind: 'version' as const, text: `Version ${version}` }));
+    .map(([version, time]) => ({ time, kind: 'version' as const, text: `Version ${version}` }))
+    .sort((a, b) => a.time - b.time);
 }
 
 /** An increase of the restart counter. The last reason of the container tells if the kernel stopped it for its memory. */

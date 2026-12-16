@@ -1,7 +1,7 @@
 import { Call, FiringAlert, Marks, ProblemKind, Service, ServiceGraph, Stats } from '../types';
 import { ServiceEvent } from './events';
 import { Exception } from './exceptions';
-import { errorShare, levelOf, Limits, problemOrigins, severity } from './graph';
+import { errorShare, levelOf, Limits, severity } from './graph';
 
 /** The question and the facts for the Grafana Assistant. */
 export interface Question {
@@ -13,6 +13,8 @@ export interface Question {
 export interface Facts {
   from: number;
   to: number;
+  /** The seconds at the end of the time range that the values are from. */
+  recent?: number;
   /** Queries with the names of the labels in the metric store, so that the Assistant does not need to find them. */
   queries?: Record<string, string>;
   errors?: Array<{ text: string; rate: number }>;
@@ -29,10 +31,19 @@ const round = (x: number | null) => (x === null ? null : Number(x.toPrecision(3)
 const iso = (time: number) => new Date(time).toISOString();
 const nameOf = (s: Service) => (s.namespace ? `${s.namespace}/${s.name}` : s.name);
 
-const values = (s: Stats & { change?: Service['change'] }) => ({
+const values = (s: Stats & Pick<Service, 'change' | 'average'>) => ({
   requestsPerSecond: round(s.rate),
   errorPercent: round(errorShare(s)),
   p95Seconds: s.long ? 'all calls are longer than the limit of the panel' : round(s.p95),
+  ...(s.average
+    ? {
+        averageOfTheTimeRange: {
+          requestsPerSecond: round(s.average.rate),
+          errorPercent: round(errorShare(s.average)),
+          p95Seconds: round(s.average.p95),
+        },
+      }
+    : {}),
   ...(s.change?.earlier
     ? {
         earlierPeriod: {
@@ -69,6 +80,11 @@ const EVENT_METRICS = {
 
 const details = (f: Facts) => ({
   timeRange: { from: iso(f.from), to: iso(f.to) },
+  ...(f.recent
+    ? {
+        values: `The values are from the last ${f.recent / 60} minutes of the time range. A problem can be over, so compare them with averageOfTheTimeRange.`,
+      }
+    : {}),
   whereToFindEvents: EVENT_METRICS,
   ...(f.errors?.length ? { mostFrequentErrors: f.errors.map((e) => ({ ...e, rate: round(e.rate) })) } : {}),
   ...(f.exceptions?.length
@@ -130,10 +146,11 @@ export function askAboutMap(
   limits: Limits,
   filters: string[],
   facts: Facts,
+  /** The services where a problem starts. They can be outside of the visible part of the map. */
+  origins: Array<{ service: Service; kind: ProblemKind }>,
   marks: Map<string, Marks> = new Map(),
   comparedWith = ''
 ): Question {
-  const origins = [...problemOrigins(graph, limits)].map(([id, kind]) => ({ service: graph.services.get(id)!, kind }));
   const versions = [...marks].flatMap(([id, m]) =>
     (m.events ?? []).map((e) => ({ service: nameOf(graph.services.get(id)!), time: iso(e.time), text: e.text }))
   );
@@ -147,7 +164,7 @@ export function askAboutMap(
       relations: graph.calls.length,
       ...(filters.length ? { filters } : {}),
       ...(comparedWith ? { earlierPeriod: comparedWith } : {}),
-      servicesWhereProblemsStart: origins
+      servicesWhereProblemsStart: [...origins]
         .sort((a, b) => levelOf(b.service, limits) - levelOf(a.service, limits))
         .slice(0, MAX_RELATIONS)
         .map(({ service, kind }) => ({ name: nameOf(service), problem: kind, ...values(service) })),
