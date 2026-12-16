@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.2.0...v0.3.0) (2026-12-16)
+
+
+### Features
+
+* add options for dashboards and ignore problems of services with few requests ([#20](https://github.com/evil8io/grafana-servicemap-panel/issues/20)) ([5ad6dbe](https://github.com/evil8io/grafana-servicemap-panel/commit/5ad6dbe9ea77f3cc023d86731d3c058e319defdd))
+
+
+### Bug Fixes
+
+* keep the lines of the map after a refresh in the background ([#18](https://github.com/evil8io/grafana-servicemap-panel/issues/18)) ([2b4719a](https://github.com/evil8io/grafana-servicemap-panel/commit/2b4719a2f8b1a231e7cf3963fd593fae361b4b8b))
+
 ## [0.2.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.1.1...v0.2.0) (2026-12-16)
 
 
