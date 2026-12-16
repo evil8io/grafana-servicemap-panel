@@ -81,9 +81,9 @@ jobs:
 
       - name: Check plugin.json
         run: |
-          docker run --pull=always \
-            -v $PWD/${ARCHIVE}:/archive.zip \
-            grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
+          # Docker Hub sometimes rejects a pull of the runner.
+          for attempt in 1 2 3 4 5; do docker pull grafana/plugin-validator-cli && break; sleep $((attempt * 20)); done
+          docker run -v "$PWD/${ARCHIVE}:/archive.zip" grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
         env:
           ARCHIVE: ${{ steps.metadata.outputs.archive }}
 
@@ -143,8 +143,8 @@ jobs:
 
       - name: Start Grafana
         run: |
-          # Docker Hub sometimes rejects the login of the runner.
-          for attempt in 1 2 3; do docker compose pull && break; sleep $((attempt * 20)); done
+          # Docker Hub sometimes rejects a pull of the runner.
+          for attempt in 1 2 3 4 5; do docker compose pull && break; sleep $((attempt * 20)); done
           ANONYMOUS_AUTH_ENABLED=false DEVELOPMENT=false GRAFANA_VERSION=${{ matrix.GRAFANA_IMAGE.VERSION }} GRAFANA_IMAGE=${{ matrix.GRAFANA_IMAGE.NAME }} docker compose up -d
 
       - name: Wait for grafana server
