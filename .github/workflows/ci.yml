@@ -119,6 +119,8 @@ jobs:
         GRAFANA_IMAGE: ${{fromJson(needs.resolve-versions.outputs.matrix)}}
     name: e2e test ${{ matrix.GRAFANA_IMAGE.name }}@${{ matrix.GRAFANA_IMAGE.VERSION }}
     runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,15 +141,23 @@ jobs:
       - name: Install dev dependencies
         run: npm ci
 
-      # Docker Hub limits the pulls of the GitHub runners. The mirror has its own limit, so both are tried in turn.
+      # A pull request from a fork does not get the secrets.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_TOKEN != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Without a login, Docker Hub limits the pulls of the GitHub runners. The mirror also has a limit, so both are tried.
       - name: Pull the images
         env:
           GRAFANA: grafana/${{ matrix.GRAFANA_IMAGE.NAME }}:${{ matrix.GRAFANA_IMAGE.VERSION }}
         run: |
           pull() {
             for attempt in 1 2 3 4 5 6; do
-              docker pull --quiet "mirror.gcr.io/$1" && docker tag "mirror.gcr.io/$1" "docker.io/$1" && return
               docker pull --quiet "docker.io/$1" && return
+              docker pull --quiet "mirror.gcr.io/$1" && docker tag "mirror.gcr.io/$1" "docker.io/$1" && return
               sleep $((attempt * 15))
             done
             return 1
