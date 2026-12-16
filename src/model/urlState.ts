@@ -3,7 +3,7 @@ import { normal } from './names';
 
 const NO_GROUPS: GroupState = { open: [], closed: [] };
 
-export const defaultView = (o: ServiceMapOptions): View => ({
+export const defaultView = (o: ServiceMapOptions, job = ''): View => ({
   groupBy: (o.groupBy ?? []).filter(Boolean).map(normal),
   direction: o.direction ?? 'auto',
   compare: o.compare ?? 'auto',
@@ -14,12 +14,17 @@ export const defaultView = (o: ServiceMapOptions): View => ({
   searchOnly: false,
   onlyErrors: false,
   groups: NO_GROUPS,
+  ...(job ? { focus: { job, steps: o.focusSteps ?? 1 } } : {}),
 });
 
 /** Only the values that differ from the panel options are in the URL. */
 export function toParam(view: View, defaults: View): string | null {
   const changed = Object.entries(view).filter(
-    ([key, value]) => value !== undefined && JSON.stringify(value) !== JSON.stringify(defaults[key as keyof View])
+    ([key, value]) =>
+      value !== undefined &&
+      // Null removes a value of the options, so it is not necessary without such a value.
+      !(value === null && !defaults[key as keyof View]) &&
+      JSON.stringify(value) !== JSON.stringify(defaults[key as keyof View])
   );
   return changed.length ? JSON.stringify(Object.fromEntries(changed)) : null;
 }
@@ -70,10 +75,12 @@ export function fromParam(param: unknown, defaults: View): View {
       closed: isPaths(raw.groups.closed) ? raw.groups.closed : [],
     };
   }
-  if (isText(raw.focus?.id)) {
+  if (raw.focus === null) {
+    view.focus = null;
+  } else if (isText(raw.focus?.id) || isText(raw.focus?.job)) {
     const steps = Number(raw.focus.steps);
     view.focus = {
-      id: raw.focus.id,
+      ...(isText(raw.focus.id) ? { id: raw.focus.id } : { job: raw.focus.job }),
       steps: Number.isInteger(steps) && steps >= 0 && steps <= 5 ? steps : 1,
       ...(['callers', 'callees'].includes(raw.focus.direction) ? { direction: raw.focus.direction } : {}),
       ...(raw.focus.namespace === true ? { namespace: true } : {}),

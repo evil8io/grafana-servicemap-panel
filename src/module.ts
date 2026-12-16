@@ -40,6 +40,14 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       category: metrics,
       defaultValue: '',
     })
+    .addTextInput({
+      path: 'serviceFilter',
+      name: 'Service filter',
+      description:
+        'Label matchers without client_ or server_. Shows the matching services with their callers and callees, for example team=~"$team"',
+      category: metrics,
+      defaultValue: '',
+    })
     .addSelect({
       path: 'spanSource',
       name: 'Span metrics',
@@ -72,6 +80,22 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       category: map,
       defaultValue: ['service_namespace'],
       editor: GroupByEditor,
+    })
+    .addTextInput({
+      path: 'focus',
+      name: 'Focus',
+      description: 'The service in the focus at the start, as namespace/name. For example a variable: $service',
+      category: map,
+      defaultValue: '',
+    })
+    .addNumberInput({
+      path: 'focusSteps',
+      name: 'Steps around the focus',
+      description: '0 shows all steps',
+      category: map,
+      defaultValue: 1,
+      settings: { min: 0, max: 3, integer: true },
+      showIf: (o) => !!o.focus,
     })
     .addRadio({
       path: 'direction',

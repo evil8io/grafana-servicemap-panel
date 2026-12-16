@@ -22,6 +22,15 @@ describe('URL', () => {
     expect(fromParam(param, defaults)).toEqual(view);
   });
 
+  it('can remove the focus of the panel options', () => {
+    const options = { ...defaults, focus: { job: 'shop/cart', steps: 1 } };
+    expect(toParam(options, options)).toBeNull();
+    expect(toParam({ ...options, focus: null }, options)).toBe('{"focus":null}');
+    expect(fromParam('{"focus":null}', options).focus).toBeNull();
+    expect(fromParam('{"onlyErrors":true}', options).focus).toEqual({ job: 'shop/cart', steps: 1 });
+    expect(toParam({ ...defaults, focus: null }, defaults)).toBeNull();
+  });
+
   it('ignores values that are not valid', () => {
     for (const param of ['', '{', '[]', '"x"', 'null', undefined]) {
       expect(fromParam(param, defaults)).toEqual(defaults);

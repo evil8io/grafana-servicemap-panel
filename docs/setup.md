@@ -44,6 +44,18 @@ Grafana Cloud does not load plugins without a signature.
 3. Select the labels for "Group by", from the outer group to the inner group. For example `k8s_cluster_name`, then `service_namespace`.
 4. Under "Details", select your Tempo and Loki data sources.
 
+## Use dashboard variables
+
+The options accept dashboard variables. Three options help to use the panel in an existing dashboard:
+
+| Option         | Example                                          | Effect                                                                 |
+| -------------- | ------------------------------------------------ | ---------------------------------------------------------------------- |
+| Service filter | `team=~"$team", service_namespace=~"$namespace"` | Shows the services that match, with their direct callers and callees   |
+| Query filter   | `client_k8s_cluster_name=~"$cluster"`            | Adds the matcher to all queries. Use the prefix `client_` or `server_` |
+| Focus          | `$service`, as `namespace/name`                  | Starts with a focus on one service. A user can remove the focus        |
+
+A service filter applies to the caller or the callee. A negative matcher, for example `team!="a"`, applies to both.
+
 ## Service graph metrics
 
 The panel reads these metrics:
