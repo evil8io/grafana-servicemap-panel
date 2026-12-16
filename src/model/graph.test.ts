@@ -180,7 +180,7 @@ describe('compareGraphs', () => {
     });
     const graph = compareGraphs(build(total, failed(0.8, 0.8)), build(total, failed(0.01, 0.8)), 60);
     expect(graph.calls.map((c) => levelOf(c, limits))).toEqual([3, 2]);
-    expect([...problemOrigins(graph, limits).keys()]).toEqual([named(graph, 'cart').id]);
+    expect(problemOrigins(graph, limits).map((o) => [o.service.name, o.isNew])).toEqual([['cart', true]]);
   });
 
   it('ignores a difference that a few calls cause', () => {
@@ -206,7 +206,7 @@ describe('problemOrigins', () => {
     const graph = build(total, {
       failed: calls.map(([a, b], i) => row(`a/${a}`, `a/${b}`, 2 + i)),
     });
-    return [...problemOrigins(graph, limits).keys()].map((id) => graph.services.get(id)!.name);
+    return problemOrigins(graph, limits).map((o) => o.service.name);
   };
 
   it('finds the deepest service with a problem', () => {
@@ -216,7 +216,14 @@ describe('problemOrigins', () => {
         ['api', 'db'],
         ['web', 'mail'],
       ])
-    ).toEqual(expect.arrayContaining(['db', 'mail']));
+    ).toEqual(['mail', 'db']);
+  });
+
+  it('does not mix critical problems with warnings', () => {
+    const total = ['a', 'b', 'c', 'd', 'e'].map((x) => row('s/web', `s/${x}`, 100));
+    const failed = total.map((r, i) => ({ ...r, value: [2, 10, 30, 20, 40][i] }));
+    const graph = build(total, { failed });
+    expect(problemOrigins(graph, limits).map((o) => o.service.name)).toEqual(['e', 'c', 'd']);
   });
 
   it('takes one service of a loop', () => {
@@ -235,7 +242,7 @@ describe('problemOrigins', () => {
     const rare = row('a/web', 'a/rare', 2 / 300);
     const now = build([...total, rare], { failed: [...failed, { ...rare, value: 1 / 300 }] });
     const graph = compareGraphs(now, build(total, { failed }), 300);
-    expect([...problemOrigins(graph, limits).keys()]).toEqual([named(graph, 'db').id]);
+    expect(problemOrigins(graph, limits).map((o) => [o.service.name, o.isNew])).toEqual([['db', false]]);
   });
 
   it('finds a slow database below slow services', () => {
@@ -243,9 +250,11 @@ describe('problemOrigins', () => {
     const at = (x: number, y: number) => ({
       serverP95: [{ ...total[0], value: x }],
       clientP95: [{ ...total[1], value: y }],
+      serviceP95: [{ ...total[0], value: x }],
+      calleeP95: [{ server: 'users', value: y }],
     });
     const graph = compareGraphs(build(total, at(3, 2.9)), build(total, at(0.1, 0.01)), 300);
-    expect([...problemOrigins(graph, limits)]).toEqual([[named(graph, 'users').id, 'latency']]);
+    expect(problemOrigins(graph, limits)).toMatchObject([{ service: { name: 'users' }, kind: 'latency', isNew: true }]);
   });
 });
 
@@ -349,9 +358,8 @@ describe('scope', () => {
     const total = [row('a/web', 'a/api', 10), row('a/api', 'a/db-proxy', 10), row('a/api', 'a/cache', 10)];
     const failed = [row('a/web', 'a/api', 2), row('a/api', 'a/db-proxy', 3)];
     const shop = build(total, { failed });
-    const origins = [...problemOrigins(shop, limits)].map(([id, kind]) => ({ service: shop.services.get(id)!, kind }));
-    expect(askAboutMap(shop, limits, [], { from: 0, to: 60000 }, origins).data).toMatchObject({
-      servicesWhereProblemsStart: [{ name: 'a/db-proxy', problem: 'errors', errorPercent: 30 }],
+    expect(askAboutMap(shop, limits, [], { from: 0, to: 60000 }, problemOrigins(shop, limits)).data).toMatchObject({
+      probableCausesWithTheMostProbableFirst: [{ name: 'a/db-proxy', problem: 'errors', errorPercent: 30 }],
     });
     const { data } = askAboutService(shop, named(shop, 'api'), { from: 0, to: 60000 });
     expect(data).toMatchObject({

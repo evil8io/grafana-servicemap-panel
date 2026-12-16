@@ -7,7 +7,7 @@ import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from
 import { candidates, metricSelector } from '../model/spanMetrics';
 import { Compare, ServiceGraph, ServiceMapOptions, View } from '../types';
 import { loadVersions } from './useMarks';
-import { errorText, labelNames, labelValues, query, Source, toRows } from './api';
+import { errorText, labelNames, labelValues, query, Source, toRows, toSeries } from './api';
 
 export interface Metadata {
   /** The labels that exist for the caller and for the callee, without the prefix. The keys are the normal form. */
@@ -123,6 +123,21 @@ export const COMPARE_TEXT: Record<Exclude<Compare, 'off'>, string> = {
 const offsetOf = (compare: Exclude<Compare, 'off' | 'version'>, seconds: number) =>
   compare === 'previous' ? `${seconds}s` : compare;
 
+/** The first part of the data in the time range, when it is clearly before the last minutes. */
+async function startOfData(source: Source, range: TimeRange, matchers: string[]): Promise<Window | undefined> {
+  const length = Math.max(RECENT_SECONDS, Math.round(rangeSeconds(range) / 20));
+  const { total } = await query(
+    source,
+    range,
+    { total: sumRate('total', matchers, { range: `${RECENT_SECONDS}s` }) },
+    { points: 120 }
+  );
+  const [series] = toSeries(total);
+  const first = series?.times.find((_, i) => (series.values[i] ?? 0) > 0);
+  const offset = first === undefined ? 0 : Math.round((range.to.valueOf() - first) / 1000) - length;
+  return offset >= 2 * RECENT_SECONDS ? { range: `${length}s`, offset: `${offset}s` } : undefined;
+}
+
 /** The last new version of the service in the focus, or of all services. */
 async function lastVersion(source: Source, range: TimeRange, graph: ServiceGraph, focus?: string) {
   const versions = await loadVersions(source, range, byJob(graph));
@@ -200,6 +215,12 @@ export function useServiceMap(
       const graph = recent ? withRecent(average, buildServiceGraph(recent.tables, groupBy)) : average;
       let b = earlier;
       let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
+      if (compare === 'previous' && !b?.tables.total.length && graph.calls.length) {
+        // The metrics start in the time range, or the metric store does not keep older data.
+        const start = await startOfData(source, range, matchers).catch(() => undefined);
+        b = start && (await load(start).catch(() => undefined));
+        comparedWith = 'the start of the time range';
+      }
       let noVersion = false;
       if (compare === 'version') {
         const version = await lastVersion(source, range, graph, focus).catch(() => undefined);

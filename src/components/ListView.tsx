@@ -4,7 +4,7 @@ import { GrafanaTheme2 } from '@grafana/data';
 import { Column, Icon, InteractiveTable, ScrollContainer, useStyles2, useTheme2 } from '@grafana/ui';
 import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
 import { Marks, Service, ServiceGraph } from '../types';
-import { ICONS } from './Elements';
+import { ICONS, originText } from './Elements';
 import { latencyText, rateText, shareText, slowerText } from './format';
 import { EVENT_ICON, eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
 
@@ -42,7 +42,7 @@ export function ListView({ graph, marks, limits, selected, width, height, onSele
           service,
           marks: own,
           // The services where a problem starts are the first rows.
-          level: levelOf(service, limits) + (own.origin ? 0.5 : 0),
+          level: levelOf(service, limits) + (own.origin ? 0.5 - (own.origin.rank ?? 1) / 10 : 0),
           name: service.name,
           group: service.path.map((id) => graph.groups.get(id)!.title).join(' / '),
           rate: service.rate ?? -1,
@@ -65,7 +65,7 @@ export function ListView({ graph, marks, limits, selected, width, height, onSele
           return (
             <span className={s.state}>
               {level > 1 && <Icon name={PROBLEM_ICON[level]} style={{ color: problemColor(theme, level) }} />}
-              {r.marks.origin && (r.marks.origin === 'errors' ? 'Errors start here' : 'Slow from here')}
+              {r.marks.origin && originText(r.marks.origin, false)}
             </span>
           );
         },

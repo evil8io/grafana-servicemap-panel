@@ -24,7 +24,8 @@ import {
   searchNames,
 } from '../model/scope';
 import { defaultView, fromParam, toParam } from '../model/urlState';
-import { EdgeData, ProblemKind, ServiceMapOptions, View } from '../types';
+import { EdgeData, ServiceMapOptions, View } from '../types';
+import { Causes } from './Causes';
 import { ExplainButton } from './ExplainButton';
 import { ListView } from './ListView';
 import { MapHandle, MapView } from './MapView';
@@ -169,10 +170,7 @@ function ServiceMap({
     };
   }, [near, only, view.onlyErrors, view.filters, limits, focused, focusId, selectedClient]);
   // A filter can hide the service where the problem starts, so the search for it uses all services.
-  const origins = useMemo(
-    () => (graph ? problemOrigins(graph, limits) : new Map<string, ProblemKind>()),
-    [graph, limits]
-  );
+  const origins = useMemo(() => (graph ? problemOrigins(graph, limits) : []), [graph, limits]);
   const marks = useMemo(
     () => (scoped ? marksOf(scoped, { origins, events, alerts, entry, context }) : new Map()),
     [scoped, origins, events, alerts, entry, context]
@@ -208,6 +206,13 @@ function ServiceMap({
     },
     [graph, view.groups, groupSelected, setView]
   );
+  /** Opens the groups of the service, so that its card is on the map. */
+  const reveal = (id: string) => {
+    const path = graph?.services.get(id)?.path ?? [];
+    const groups = path.reduce((state, group) => toggleGroup(graph!, state, group, true), view.groups);
+    setToggled((old) => ({ anchor: path[path.length - 1], count: old.count + 1 }));
+    setView({ groups, selected: { service: id } });
+  };
   const toggleAll = (open: boolean) => {
     setToggled((old) => ({ count: old.count + 1 }));
     setView({ groups: { all: open, open: [], closed: [] } });
@@ -291,7 +296,7 @@ function ServiceMap({
                       to: timeRange.to.valueOf(),
                       recent: view.values === 'recent' ? recentSeconds(timeRange) : undefined,
                     },
-                    [...origins].map(([id, kind]) => ({ service: graph!.services.get(id)!, kind })),
+                    origins,
                     marks,
                     comparedWith
                   )
@@ -304,6 +309,16 @@ function ServiceMap({
           onOpenAll={() => toggleAll(true)}
           onCloseAll={() => toggleAll(false)}
         />
+        {graph && !error && (
+          <Causes
+            graph={graph}
+            origins={origins}
+            events={events}
+            limits={limits}
+            timeZone={timeZone}
+            onSelect={reveal}
+          />
+        )}
         {(error || layoutError) && (
           <Alert title="The service map has a problem" severity="error">
             {error || layoutError}

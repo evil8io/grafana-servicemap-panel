@@ -1,7 +1,7 @@
-import { Call, FiringAlert, Marks, ProblemKind, Service, ServiceGraph, Stats } from '../types';
+import { Call, FiringAlert, Marks, Origin, ProblemKind, Service, ServiceGraph, Stats } from '../types';
 import { ServiceEvent } from './events';
 import { Exception } from './exceptions';
-import { errorShare, levelOf, Limits, severity } from './graph';
+import { errorShare, Limits, severity } from './graph';
 
 /** The question and the facts for the Grafana Assistant. */
 export interface Question {
@@ -147,7 +147,7 @@ export function askAboutMap(
   filters: string[],
   facts: Facts,
   /** The services where a problem starts. They can be outside of the visible part of the map. */
-  origins: Array<{ service: Service; kind: ProblemKind }>,
+  origins: Origin[],
   marks: Map<string, Marks> = new Map(),
   comparedWith = ''
 ): Question {
@@ -164,10 +164,12 @@ export function askAboutMap(
       relations: graph.calls.length,
       ...(filters.length ? { filters } : {}),
       ...(comparedWith ? { earlierPeriod: comparedWith } : {}),
-      servicesWhereProblemsStart: [...origins]
-        .sort((a, b) => levelOf(b.service, limits) - levelOf(a.service, limits))
-        .slice(0, MAX_RELATIONS)
-        .map(({ service, kind }) => ({ name: nameOf(service), problem: kind, ...values(service) })),
+      probableCausesWithTheMostProbableFirst: origins.map(({ service, kind, isNew }) => ({
+        name: nameOf(service),
+        problem: kind,
+        ...(isNew === undefined ? {} : { newSinceTheEarlierPeriod: isNew }),
+        ...values(service),
+      })),
       ...(versions.length ? { newVersionsAndRestarts: versions.slice(0, MAX_RELATIONS) } : {}),
       relationsWithErrors: worst(failing).map((c) => relation(graph, c)),
       slowestRelations: [...graph.calls]

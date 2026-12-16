@@ -91,7 +91,7 @@ function markTexts({ marks, kind }: CardData): string[] {
   const events = marks.events ?? [];
   return [
     marks.origin
-      ? `The ${marks.origin === 'errors' ? 'errors' : 'high latency'} probably start ${kind === 'group' ? 'in this group' : 'here'}`
+      ? `The ${marks.origin.kind === 'errors' ? 'errors' : 'high latency'} probably start ${kind === 'group' ? 'in this group' : 'here'}`
       : '',
     marks.entry ? `${rateText(marks.entry)} from clients without spans` : '',
     ...events

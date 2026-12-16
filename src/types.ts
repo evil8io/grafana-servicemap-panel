@@ -128,10 +128,19 @@ export interface FiringAlert {
   name: string;
   severity: string;
 }
+export interface Origin {
+  service: Service;
+  kind: ProblemKind;
+  /** The problem is not in the earlier period. It is undefined without a comparison. */
+  isNew?: boolean;
+}
 /** The facts about a service that are not in the service graph metrics. */
 export interface Marks {
-  /** The problem starts in this service: it has the problem and its callees do not. */
-  origin?: ProblemKind;
+  /** The service is a probable cause: it has the problem and its callees do not. */
+  origin?: {
+    kind: ProblemKind;
+    /** The most probable cause has rank 1. Without a rank, there is one cause. */ rank?: number;
+  };
   events?: ServiceEvent[];
   alerts?: FiringAlert[];
   /** The calls of clients without spans, when the map does not show these clients as a card. */

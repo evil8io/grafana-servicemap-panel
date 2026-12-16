@@ -1,4 +1,4 @@
-import { Call, Filter, FocusDirection, Marks, Service, ServiceGraph } from '../types';
+import { Call, Filter, FocusDirection, Marks, Origin, Service, ServiceGraph } from '../types';
 import { hasProblem, Limits } from './graph';
 
 function keep(graph: ServiceGraph, calls: Call[], always: string[] = []): ServiceGraph {
@@ -201,7 +201,7 @@ export function foldClients(graph: ServiceGraph, always: string[]): Folded {
 export function marksOf(
   graph: ServiceGraph,
   parts: {
-    origins: Map<string, NonNullable<Marks['origin']>>;
+    origins: Origin[];
     events: Map<string, NonNullable<Marks['events']>>;
     alerts: Map<string, NonNullable<Marks['alerts']>>;
     entry: Map<string, number>;
@@ -209,11 +209,16 @@ export function marksOf(
   }
 ): Map<string, Marks> {
   const context = new Set(parts.context);
+  // A problem that was there before is not the cause of a new problem, so it does not get a mark on the map.
+  const marked = parts.origins.filter((o) => o.isNew !== false);
+  const origins = new Map(
+    marked.map(({ service, kind }, i) => [service.id, { kind, rank: marked.length > 1 ? i + 1 : undefined }])
+  );
   return new Map(
     [...graph.services.keys()].map((id) => [
       id,
       {
-        origin: parts.origins.get(id),
+        origin: origins.get(id),
         events: parts.events.get(id),
         alerts: parts.alerts.get(id),
         entry: parts.entry.get(id),

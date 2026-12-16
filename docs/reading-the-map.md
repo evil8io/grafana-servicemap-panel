@@ -22,6 +22,21 @@ By default, the earlier period is the period directly before the time range. Err
 
 If a problem started a long time ago, the previous period contains it too. Compare with "1 day earlier" or "Before the last new version" instead.
 
+If the previous period does not contain data, the map compares with the start of the time range.
+
+## Probable causes
+
+The bar above the map answers the question where to look first. It shows at most three services, the most probable cause first. Click a service to open it on the map.
+
+The panel finds them with fixed rules:
+
+1. It compares each relation with the earlier period and gives it a level: critical, warning, or healthy. A change counts only with at least 3 failed calls, or at least 10 calls for the latency.
+2. It keeps only the most important problems. New critical problems come first, then new warnings, then problems that were there before. The called service has to have the problem too, not only one of its callers.
+3. It follows the calls down. A service is a probable cause if it has such a problem and does not call another service that has one. If services call each other in a loop, the one with the most failed calls counts.
+4. It sorts by level, then by the number of affected calls per second.
+
+This is a starting point and not a proof. The panel only knows the services in your service graph. If a disk is full or DNS fails, it shows the service where the effect starts.
+
 ## Filters
 
 Filters and "Only matches" follow the same rule: the map keeps the services that match and their direct callers and callees. Neighbors that do not match have a lighter, dashed card. "Only problems" keeps the calls with a problem and the services on both ends. The text at the bottom of the map shows how many services are visible.

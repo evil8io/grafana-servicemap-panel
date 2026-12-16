@@ -530,6 +530,10 @@ export function MapView(props: Props) {
             pannable
             zoomable
             ariaLabel="Overview of the map"
+            onClick={(_, { x, y }) => {
+              moved.current = true;
+              flow.setCenter(x, y, { zoom: flow.getZoom(), duration: 250 });
+            }}
             style={{ width: 160, height: 110 }}
             bgColor={theme.colors.background.secondary}
             maskColor={theme.isDark ? 'rgba(0, 0, 0, 0.5)' : 'rgba(0, 0, 0, 0.12)'}
@@ -554,6 +558,7 @@ const styles = (theme: GrafanaTheme2) => ({
   map: css({
     position: 'relative',
     overflow: 'hidden',
+    '.react-flow__minimap': { cursor: 'pointer' },
     '.react-flow__controls-button': {
       background: theme.colors.background.secondary,
       borderColor: theme.colors.border.weak,

@@ -127,7 +127,7 @@ function Header({
 }
 
 /** The groups and the namespace of the service, for example "prod-eu / shop". */
-const placeOf = (graph: ServiceGraph, service: Service) => {
+export const placeOf = (graph: ServiceGraph, service: Service) => {
   const titles = service.path
     .map((id) => graph.groups.get(id)!)
     .filter((g) => g.label)
@@ -191,9 +191,11 @@ function Findings({ service, marks, limits }: { service: Service; marks?: Marks;
   const level = levelOf(service, limits);
   const version = marks?.events?.filter((e) => e.kind === 'version').at(-1);
   const lines = [
-    marks?.origin === 'errors' ? 'The errors probably start here, not in a callee.' : '',
-    marks?.origin === 'latency' ? 'The high latency probably starts here, not in a callee.' : '',
-    slowLevel(service, limits) ? `The latency is ${slowerText(service.change)} the earlier latency.` : '',
+    marks?.origin?.kind === 'errors' ? 'The errors probably start here, not in a callee.' : '',
+    marks?.origin?.kind === 'latency' ? 'The high latency probably starts here, not in a callee.' : '',
+    slowLevel(service, limits)
+      ? `The latency is ${slowerText(service.change).replace('>', 'more than ').replace('×', ' times')} the earlier latency.`
+      : '',
     version ? `${version.text} is new in the time range.` : '',
   ].filter(Boolean);
   if (!lines.length && !marks?.alerts?.length) {
@@ -517,7 +519,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
                   errors: causes.value,
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
                   events,
-                  origin: c.marks.get(service.id)?.origin,
+                  origin: c.marks.get(service.id)?.origin?.kind,
                   alerts: c.marks.get(service.id)?.alerts,
                   labels: info?.labels,
                 })

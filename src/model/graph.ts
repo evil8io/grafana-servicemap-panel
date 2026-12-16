@@ -7,6 +7,7 @@ import {
   GroupState,
   Kind,
   Marks,
+  Origin,
   ProblemKind,
   Service,
   ServiceGraph,
@@ -367,61 +368,82 @@ export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph, seconds:
   };
 }
 
+/** The map marks only the most probable causes. With more marks, a user does not know where to start. */
+export const MAX_ORIGINS = 3;
+
 /**
- * The services where a problem starts: they have a problem and they do not call another service with a problem. When some
- * problems are new since the earlier period, only these count.
+ * The services where a problem starts, with the most probable cause first. Such a service has a problem, but it does not
+ * call another service with a problem. New problems are more important than problems that were there before, and critical
+ * problems are more important than warnings. The less important problems count only without more important ones.
  */
-export function problemOrigins(graph: ServiceGraph, limits: Limits): Map<string, ProblemKind> {
+export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
   const others = graph.calls.filter((c) => c.source !== c.target);
-  const deepest = (calls: Call[]) => {
-    const next = new Map<string, string[]>();
-    calls.forEach((c) => next.set(c.source, [...(next.get(c.source) ?? []), c.target]));
-    const reach = new Map<string, Set<string>>();
-    const reachable = (id: string) => {
-      let seen = reach.get(id);
-      if (!seen) {
-        seen = new Set<string>();
-        const todo = [id];
-        while (todo.length) {
-          (next.get(todo.pop()!) ?? []).forEach((t) => {
-            if (!seen!.has(t)) {
-              seen!.add(t);
-              todo.push(t);
-            }
-          });
-        }
-        reach.set(id, seen);
-      }
-      return seen;
-    };
-    // Services can call each other in a loop. Then each of them calls a service with a problem, and the worst one counts.
-    const rank = (id: string) => graph.services.get(id)!;
-    const done = new Set<string>();
-    return [...new Set(calls.map((c) => c.target))]
-      .filter((id) => [...reachable(id)].every((t) => reachable(t).has(id)))
-      .sort((a, b) => rank(b).failed - rank(a).failed || (rank(b).change?.slower ?? 1) - (rank(a).change?.slower ?? 1))
-      .filter((id) => {
-        const first = !done.has(id);
-        [id, ...reachable(id)].forEach((t) => done.add(t));
-        return first;
-      });
-  };
-  const isNew = (c: Call) => !!c.change && (slowLevel(c, limits) > 1 || (c.change.errors && severity(c, limits) > 1));
-  const changed = others.filter(isNew);
-  // Without a new problem, only services with many errors count. Their problem is possibly older than the earlier period.
+  const changed = (s: Changed) =>
+    !!s.change && (slowLevel(s, limits) > 1 || (s.change.errors && severity(s, limits) > 1));
+  const isNew = (c: Call) => changed(c) && changed(graph.services.get(c.target)!);
   // A new relation with only a few calls does not show a problem.
-  const isFailing = (c: Call) =>
-    levelOf(c, limits) > 1 &&
-    levelOf(graph.services.get(c.target)!, limits) > 1 &&
-    !(c.change?.isNew && !c.change.errors);
-  const calls = changed.length ? changed : others.filter(isFailing);
-  return new Map(
-    deepest(calls).map((id) => {
+  const isRare = (c: Call) => !!c.change?.isNew && !c.change.errors;
+  const fails = (c: Call, level: number) =>
+    !isRare(c) &&
+    levelOf(c, limits) >= level &&
+    // One caller with a few calls can have more errors by chance, which is not a problem of the service.
+    levelOf(graph.services.get(c.target)!, limits) >= level;
+  const choices: Array<[boolean, Call[]]> = [
+    [true, others.filter((c) => isNew(c) && fails(c, 3))],
+    [true, others.filter((c) => isNew(c) && fails(c, 2))],
+    [false, others.filter((c) => fails(c, 3))],
+    [false, others.filter((c) => fails(c, 2))],
+  ];
+  const [fresh, calls] = choices.find(([, list]) => list.length) ?? [false, []];
+  const compared = others.some((c) => c.change);
+  return deepest(graph, calls)
+    .map((id) => {
       const own = calls.filter((c) => c.target === id);
-      const errors = own.some((c) => errorLevel(c, limits) > 1 || (c.change?.errors && severity(c, limits) > 1));
-      return [id, errors ? 'errors' : 'latency'];
+      const errors = own.some((c) => errorLevel(c, limits) > 1);
+      const kind: ProblemKind = errors ? 'errors' : 'latency';
+      // The number of calls per second with the problem.
+      const impact = own.reduce((sum, c) => sum + (errors ? c.failed : (c.rate ?? 0)), 0);
+      const level = Math.max(...own.map((c) => levelOf(c, limits)));
+      return { service: graph.services.get(id)!, kind, isNew: compared ? fresh : undefined, impact, level };
     })
-  );
+    .sort((a, b) => b.level - a.level || b.impact - a.impact)
+    .slice(0, MAX_ORIGINS)
+    .map(({ service, kind, isNew }) => ({ service, kind, isNew }));
+}
+
+/** The services at the end of the relations. */
+function deepest(graph: ServiceGraph, calls: Call[]): string[] {
+  const next = new Map<string, string[]>();
+  calls.forEach((c) => next.set(c.source, [...(next.get(c.source) ?? []), c.target]));
+  const reach = new Map<string, Set<string>>();
+  const reachable = (id: string) => {
+    let seen = reach.get(id);
+    if (!seen) {
+      seen = new Set<string>();
+      const todo = [id];
+      while (todo.length) {
+        (next.get(todo.pop()!) ?? []).forEach((t) => {
+          if (!seen!.has(t)) {
+            seen!.add(t);
+            todo.push(t);
+          }
+        });
+      }
+      reach.set(id, seen);
+    }
+    return seen;
+  };
+  // Services can call each other in a loop. Then each of them calls a service with a problem, and the worst one counts.
+  const rank = (id: string) => graph.services.get(id)!;
+  const done = new Set<string>();
+  return [...new Set(calls.map((c) => c.target))]
+    .filter((id) => [...reachable(id)].every((t) => reachable(t).has(id)))
+    .sort((a, b) => rank(b).failed - rank(a).failed || (rank(b).change?.slower ?? 1) - (rank(a).change?.slower ?? 1))
+    .filter((id) => {
+      const first = !done.has(id);
+      [id, ...reachable(id)].forEach((t) => done.add(t));
+      return first;
+    });
 }
 
 /** The groups by their titles. The URL contains the titles, because they are shorter than the IDs. */
@@ -548,7 +570,7 @@ export function buildVisibleGraph(
       slow: all.filter((s) => slowLevel(s, limits) > 1).length,
       level: Math.max(...all.map((s) => levelOf(s, limits))),
       marks: {
-        origin: origins.includes('errors') ? 'errors' : origins[0],
+        origin: origins.sort((a, b) => (a.rank ?? 1) - (b.rank ?? 1))[0],
         events: own.flatMap((m) => m.events ?? []).sort((a, b) => a.time - b.time),
         alerts: own.flatMap((m) => m.alerts ?? []),
         entry: entry || undefined,

@@ -4,7 +4,7 @@ import { GrafanaTheme2 } from '@grafana/data';
 import { Icon, IconName, useStyles2, useTheme2 } from '@grafana/ui';
 import { EdgeProps, Handle, NodeProps, Position, ViewportStore, useViewportStore } from '@xyflow/react';
 import { errorLevel, Limits, slowLevel } from '../model/graph';
-import { CardData, EdgeData, ProblemKind } from '../types';
+import { CardData, EdgeData, Marks } from '../types';
 import { latencyText, shareText, shortRate, slowerText } from './format';
 import { EVENT_ICON, eventColor, planeColor, PROBLEM_ICON, problemColor, problemFill, problemText } from './theme';
 
@@ -43,8 +43,8 @@ export interface CardProps extends Record<string, unknown> {
   found: boolean;
 }
 
-const originText = (kind: ProblemKind, group: boolean) =>
-  `${kind === 'errors' ? 'Errors start' : 'Slow from'} ${group ? 'inside' : 'here'}`;
+export const originText = ({ kind, rank }: NonNullable<Marks['origin']>, group: boolean) =>
+  `${rank ? `${rank}. ` : ''}${kind === 'errors' ? 'Errors start' : 'Slow from'} ${group ? 'inside' : 'here'}`;
 
 /** One icon for each type of event. The tooltip of the card contains the text. */
 function Badges({ card, far }: { card: CardData; far: boolean }) {
