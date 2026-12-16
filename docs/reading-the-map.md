@@ -37,6 +37,14 @@ The panel finds them with fixed rules:
 
 This is a starting point and not a proof. The panel only knows the services in your service graph. If a disk is full or DNS fails, it shows the service where the effect starts.
 
+## Slow services
+
+For a slow service, the side panel shows:
+
+- since when it is slow, if most calls are slow or only some, and if more load can be the cause
+- "Where the time goes": how long the service waits for each service it calls, and how much time it needs itself. If it calls several services at the same time, the total can be more than 100 %
+- "Slowest operations": the slow calls in the latest 100 traces, with their query or route, and how many of them failed
+
 ## Filters
 
 Filters and "Only matches" follow the same rule: the map keeps the services that match and their direct callers and callees. Neighbors that do not match have a lighter card. "Only problems" keeps the calls with a problem and the services on both ends. The text at the bottom of the map shows how many services are visible.

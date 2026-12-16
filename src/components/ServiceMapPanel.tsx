@@ -206,12 +206,17 @@ function ServiceMap({
     },
     [graph, view.groups, groupSelected, setView]
   );
-  /** Opens the groups of the service, so that its card is on the map. */
+  /** Shows the service on the map: leaves the focus on another service, and opens the groups of the service. */
   const reveal = (id: string) => {
     const path = graph?.services.get(id)?.path ?? [];
     const groups = path.reduce((state, group) => toggleGroup(graph!, state, group, true), view.groups);
     setToggled((old) => ({ anchor: path[path.length - 1], count: old.count + 1 }));
-    setView({ groups, selected: { service: id } });
+    setView({
+      groups,
+      selected: { service: id },
+      focus: undefined,
+      ...(scoped?.services.has(id) ? {} : { searchOnly: false }),
+    });
   };
   const openProblems = () => {
     const paths = [...(scoped?.services.values() ?? [])]

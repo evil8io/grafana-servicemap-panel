@@ -140,6 +140,7 @@ If the alert also has `service_namespace` or a label that you group by, that lab
 ## Traces
 
 - Exceptions come from the span events in Tempo. The side panel groups the exceptions of the latest 100 traces by type and message.
+- The slowest operations also come from Tempo. The text of a database query is visible if the spans have `db.query.text` or `db.statement`.
 - A service opens in Traces Drilldown. A relation opens in Explore, because Traces Drilldown cannot search by caller and callee.
 - Links search only in the group of the service, if the traces have the same attributes as the metrics.
 
@@ -163,7 +164,7 @@ Example: `/d/my-dashboard?var-job=${job:percentencode}&from=${__from}&to=${__to}
 
 If your Grafana has the [Grafana Assistant](https://grafana.com/docs/grafana-cloud/platform/grafana-assistant/), the toolbar and the side panel have a button with a sparkle. It opens the Assistant with a question, the facts on your screen, and your data sources. Nothing is sent before you send the question.
 
-The facts can contain exception messages and stack traces. Select "Without exceptions" or "Off" in the option "Explain with AI" if you do not want that. A self-managed Grafana needs a connection to a Grafana Cloud stack for the Assistant.
+The facts can contain exception messages, stack traces, and database queries. Select "Without exceptions" or "Off" in the option "Explain with AI" if you do not want that. A self-managed Grafana needs a connection to a Grafana Cloud stack for the Assistant.
 
 ## Large systems
 
