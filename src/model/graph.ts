@@ -370,6 +370,15 @@ export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }
 const MIN_FAILED = 3;
 const MIN_CALLS = 10;
 
+/**
+ * True when chance does not explain the higher share of errors. With 400 calls and 1 % errors, a share of 2.5 % occurs by
+ * chance. The limit is 3 standard errors of the difference of two shares, with the same number of calls in both periods.
+ */
+const isSignificant = (share: number, oldShare: number, calls: number) => {
+  const mean = (share + oldShare) / 200;
+  return (share - oldShare) / 100 > 3 * Math.sqrt((mean * (1 - mean) * 2) / Math.max(1, calls));
+};
+
 /** Adds the difference to the same services and relations in an earlier period. The values are from "seconds" seconds. */
 export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph, seconds: number): ServiceGraph {
   if (!earlier.calls.length) {
@@ -391,7 +400,12 @@ export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph, seconds:
             : 1;
     return {
       isNew: !old,
-      errors: share - oldShare >= 1 && share >= 2 * oldShare && s.failed * seconds >= MIN_FAILED && (!!old || enough),
+      errors:
+        share - oldShare >= 1 &&
+        share >= 2 * oldShare &&
+        s.failed * seconds >= MIN_FAILED &&
+        (!!old || enough) &&
+        isSignificant(share, oldShare, (s.rate ?? 0) * seconds),
       slower,
       earlier: old && statsOf(old),
     };

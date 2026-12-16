@@ -18,7 +18,7 @@ You can change the limits in the panel options. The question mark on the map ope
 
 Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over.
 
-By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, with at least 1 percentage point more. So a service that always has 8 % errors is orange and not red.
+By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
 
 If there is no data from one day earlier, the map uses the start of your data instead. The text at the bottom of the map shows the comparison.
 
