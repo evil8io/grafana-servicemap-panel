@@ -79,17 +79,9 @@ jobs:
           ARCHIVE: ${{ steps.metadata.outputs.archive }}
           PLUGIN_ID: ${{ steps.metadata.outputs.plugin-id }}
 
-      # Docker Hub limits the pulls of the GitHub runners. This mirror of Docker Hub does not need an account.
-      - name: Use a mirror of Docker Hub
-        run: |
-          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
-          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' /etc/docker/daemon.json > daemon.json
-          sudo mv daemon.json /etc/docker/daemon.json
-          sudo systemctl restart docker
-
       - name: Check plugin.json
         run: |
-          docker run --pull=always -v "$PWD/${ARCHIVE}:/archive.zip" grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
+          npx -y @grafana/plugin-validator@latest -analyzer=metadatavalid "$ARCHIVE"
         env:
           ARCHIVE: ${{ steps.metadata.outputs.archive }}
 
@@ -120,7 +112,7 @@ jobs:
 
   playwright-tests:
     needs: [resolve-versions, build]
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -147,17 +139,24 @@ jobs:
       - name: Install dev dependencies
         run: npm ci
 
-      # Docker Hub limits the pulls of the GitHub runners. This mirror of Docker Hub does not need an account.
-      - name: Use a mirror of Docker Hub
+      # Docker Hub limits the pulls of the GitHub runners. The mirror has its own limit, so both are tried in turn.
+      - name: Pull the images
+        env:
+          GRAFANA: grafana/${{ matrix.GRAFANA_IMAGE.NAME }}:${{ matrix.GRAFANA_IMAGE.VERSION }}
         run: |
-          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
-          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' /etc/docker/daemon.json > daemon.json
-          sudo mv daemon.json /etc/docker/daemon.json
-          sudo systemctl restart docker
+          pull() {
+            for attempt in 1 2 3 4 5 6; do
+              docker pull --quiet "mirror.gcr.io/$1" && docker tag "mirror.gcr.io/$1" "docker.io/$1" && return
+              docker pull --quiet "docker.io/$1" && return
+              sleep $((attempt * 15))
+            done
+            return 1
+          }
+          images=$(grep -oP 'image: docker.io/\K\S+' docker-compose.yaml)
+          for image in $GRAFANA $images; do pull "$image"; done
 
       - name: Start Grafana
         run: |
-          docker compose pull --ignore-buildable
           ANONYMOUS_AUTH_ENABLED=false DEVELOPMENT=false GRAFANA_VERSION=${{ matrix.GRAFANA_IMAGE.VERSION }} GRAFANA_IMAGE=${{ matrix.GRAFANA_IMAGE.NAME }} docker compose up -d
 
       - name: Wait for grafana server
