@@ -184,6 +184,19 @@ describe('compareGraphs', () => {
     expect(problemOrigins(graph, limits).map((o) => [o.service.name, o.isNew])).toEqual([['cart', true]]);
   });
 
+  it('ignores a difference that chance explains', () => {
+    const call = (value: number) => [row('shop/web', 'shop/cart', value)];
+    const errors = (rate: number, share: number, old: number) =>
+      compareGraphs(
+        build(call(rate), { failed: call(rate * share) }),
+        build(call(rate), { failed: call(rate * old) }),
+        300
+      ).calls[0].change?.errors;
+    expect(errors(1.3, 0.028, 0.01)).toBe(false);
+    expect(errors(50, 0.028, 0.01)).toBe(true);
+    expect(errors(1.3, 0.35, 0.01)).toBe(true);
+  });
+
   it('ignores a difference that a few calls cause', () => {
     const call = (value: number) => [row('shop/web', 'shop/cart', value)];
     const now = build(call(0.05), { failed: call(0.02), serverP95: call(2) });
