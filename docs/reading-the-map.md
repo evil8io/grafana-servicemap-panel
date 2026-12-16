@@ -1,0 +1,66 @@
+# How to read the map
+
+## Colors and marks
+
+| You see                                     | Meaning                                                             |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| Red border and circle                       | At least 5 % errors, or at least 3 times slower than before         |
+| Orange border, triangle, dashed line        | At least 1 % errors, or at least 1.5 times slower than before       |
+| "Errors start here", "Slowdown starts here" | This service has the problem and no service that it calls has it    |
+| Arrow up                                    | More errors or a higher latency than before                         |
+| Tag, circle of arrows, flame, bell          | New version, container restart, out-of-memory restart, firing alert |
+| Person                                      | Calls from clients that do not send traces, such as browsers        |
+| Wide line                                   | More calls                                                          |
+
+You can change the limits in the panel options. The question mark on the map opens this legend.
+
+## Now, average, and before
+
+Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over.
+
+By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, with at least 1 percentage point more. So a service that always has 8 % errors is orange and not red.
+
+If there is no data from one day earlier, the map uses the start of your data instead. The text at the bottom of the map shows the comparison.
+
+After an incident of more than a day, compare with "1 week earlier". "Before the last new version" uses the last new version of any service. Focus on a service to use its own last version.
+
+## Probable causes
+
+The bar above the map answers the question where to look first. It shows at most three services, the most probable cause first. Click a service to open it on the map.
+
+The panel finds them with fixed rules:
+
+1. It compares each relation with the earlier period and gives it a level: critical, warning, or healthy. A change counts only with at least 3 failed calls, or at least 10 calls for the latency.
+2. It keeps only the most important problems. New critical problems come first, then new warnings, then problems that were there before. The called service has to have the problem too, not only one of its callers.
+3. It follows the calls down. A service is a probable cause if it has such a problem and does not call another service that has one. If services call each other in a loop, the one with the most failed calls counts.
+4. It sorts by level, then by the number of affected calls per second.
+
+This is a starting point and not a proof. The panel only knows the services in your service graph. If a disk is full or DNS fails, it shows the service where the effect starts.
+
+## Slow services
+
+For a slow service, the side panel shows:
+
+- since when it is slow, if most calls are slow or only some, and if more load can be the cause
+- "Where the time goes": how long the service waits for each service it calls, and how much time it needs itself. If it calls several services at the same time, the total can be more than 100 %
+- "Slowest operations": the slow calls in the latest 100 traces, with their query or route, and how many of them failed
+
+## Filters
+
+Filters and "Only matches" follow the same rule: the map keeps the services that match and their direct callers and callees. Neighbors that do not match have a lighter card. "Only problems" keeps the calls with a problem and the services on both ends. The text at the bottom of the map shows how many services are visible.
+
+With a label filter, the values count only the calls that match the filter.
+
+## Focus
+
+Click a service and choose "Focus service" or "Focus namespace". Then select only callers, only callees, or both, and how many steps to follow.
+
+With a Tempo data source, a focus with more than one step shows only services from the same traces. The toolbar shows how many services it hides, and a click brings them back. The panel reads the latest 600 traces for this, so a rare service can be missing.
+
+## Good to know
+
+- A line between two closed groups combines several relations. Its latency is the highest p95 of these relations.
+- A service with fewer than 10 calls in the last 5 minutes is not marked as slower, because a single call would change the result. With "Average", the limit is 10 calls in the time range.
+- "Ignore calls longer than" applies only to the latency. Throughput and errors still count long calls.
+- Databases and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller.
+- Repeated panels share one view, because Grafana gives them the same panel ID.

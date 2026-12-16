@@ -1,0 +1,154 @@
+import { Service } from '../types';
+import { VARIABLE_TEXT } from './exceptions';
+
+const quote = (value: string) => JSON.stringify(value);
+
+/** The resource attribute of each label. The metrics contain "k8s_cluster_name", the traces contain "k8s.cluster.name". */
+export type Attributes = Map<string, string>;
+export const attributesOf = (tags: string[]): Attributes =>
+  new Map(tags.map((tag) => [tag.replace(/[^a-zA-Z0-9_]/g, '_'), tag]));
+
+// A name with a special character needs quotes.
+const resource = (tag: string) => (/^[\w.]+$/.test(tag) ? `resource.${tag}` : `resource.${quote(tag)}`);
+
+function own(s: Service, attributes: Attributes, namespace = false): string[] {
+  const labels = Object.entries(s.identities[0]?.labels ?? {}).filter(
+    ([name, value]) => value && name !== 'service_namespace'
+  );
+  return [
+    ...(namespace ? [] : [`resource.service.name = ${quote(s.name)}`]),
+    ...(s.namespace ? [`resource.service.namespace = ${quote(s.namespace)}`] : []),
+    ...labels.flatMap(([name, value]) =>
+      attributes.has(name) ? [`${resource(attributes.get(name)!)} = ${quote(value)}`] : []
+    ),
+  ];
+}
+
+const spans = (conditions: string[]) => `{ ${conditions.filter(Boolean).join(' && ')} }`;
+const CALLER = '(kind = client || kind = producer)';
+const CALLEE = '(kind = server || kind = consumer)';
+const ERROR = 'status = error';
+const duration = (seconds?: number) =>
+  seconds === undefined ? '' : `duration > ${Math.max(1, Math.round(seconds * 1e6))}us`;
+// A caller without spans does not have a span, so the span of the callee is the root of the trace.
+const ROOT = 'nestedSetParent < 0';
+
+const peer = (target: Service, peerAttributes: string[]) => {
+  const names = [...new Set(target.identities.map((i) => i.name))];
+  const list = peerAttributes.flatMap((a) => names.map((n) => `span.${a} = ${quote(n)}`));
+  return list.length ? `(${list.join(' || ')})` : '';
+};
+
+/** The TraceQL query for the calls from one service to another service. */
+export function relationQuery(
+  source: Service,
+  target: Service,
+  errors: boolean,
+  peerAttributes: string[],
+  attributes: Attributes,
+  slower?: number
+): string {
+  const error = errors ? ERROR : duration(slower);
+  if (source.kind === 'client') {
+    return spans([...own(target, attributes), CALLEE, ROOT, error]);
+  }
+  if (target.kind !== 'service') {
+    return spans([...own(source, attributes), CALLER, peer(target, peerAttributes), error]);
+  }
+  const relation = (caller: string, callee: string) =>
+    `${spans([...own(source, attributes), CALLER, caller])} &> ${spans([...own(target, attributes), CALLEE, callee])}`;
+  // The caller and the callee can report an error independently, for example for a timeout.
+  return errors ? `(${relation(ERROR, '')}) || (${relation('', ERROR)})` : relation('', duration(slower));
+}
+
+/**
+ * The searches for the traces of a service. The incoming and the outgoing calls have their own search, because a service
+ * can have many more outgoing calls. Callers without spans do not have a search.
+ */
+export const anySpan = (s: Service, namespace: boolean, peerAttributes: string[], attributes: Attributes) =>
+  s.kind === 'service' || namespace
+    ? [CALLEE, CALLER].map((kind) => spans([...own(s, attributes, namespace), kind]))
+    : s.kind === 'client'
+      ? []
+      : [serviceQuery(s, false, peerAttributes, attributes)];
+
+export function serviceQuery(
+  s: Service,
+  errors: boolean,
+  peerAttributes: string[],
+  attributes: Attributes,
+  slower?: number
+): string {
+  const error = errors ? ERROR : duration(slower);
+  if (s.kind === 'service') {
+    return spans([...own(s, attributes), s.rate === null ? CALLER : CALLEE, error]);
+  }
+  return s.kind === 'client' ? spans([CALLEE, ROOT, error]) : spans([CALLER, peer(s, peerAttributes), error]);
+}
+
+const OPERATION =
+  ' | select(name, status, span.db.query.summary, span.db.query.text, span.db.statement, span.http.request.method, span.http.route)';
+
+/** The calls to a service that take longer than the limit, with the facts about the operation. */
+export const slowCalls = (s: Service, seconds: number, peerAttributes: string[], attributes: Attributes) =>
+  s.kind === 'client' ? '' : serviceQuery(s, false, peerAttributes, attributes, seconds) + OPERATION;
+
+export function slowRelation(
+  source: Service,
+  target: Service,
+  seconds: number,
+  peerAttributes: string[],
+  attributes: Attributes
+): string {
+  if (source.kind === 'client' || target.kind !== 'service') {
+    return relationQuery(source, target, false, peerAttributes, attributes, seconds) + OPERATION;
+  }
+  // This operator returns only the spans of the callee.
+  return `${spans([...own(source, attributes), CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}${OPERATION}`;
+}
+
+const EXCEPTION = 'event:name = "exception"';
+const FIELDS = ' | select(event.exception.type, event.exception.message, event.exception.stacktrace)';
+
+/** The spans of a service with an exception. */
+export const serviceExceptions = (s: Service, attributes: Attributes) =>
+  s.kind === 'service' ? spans([...own(s, attributes), EXCEPTION]) + FIELDS : '';
+
+/** The exceptions of the callee during the calls of the caller. A callee without spans has only the span of the caller. */
+export function relationExceptions(
+  source: Service,
+  target: Service,
+  peerAttributes: string[],
+  attributes: Attributes
+): string {
+  if (target.kind !== 'service') {
+    return source.kind === 'service'
+      ? spans([...own(source, attributes), CALLER, peer(target, peerAttributes), EXCEPTION]) + FIELDS
+      : '';
+  }
+  const callee = own(target, attributes);
+  if (source.kind !== 'service') {
+    const root = spans([...callee, CALLEE, ROOT]);
+    return `(${spans([...callee, CALLEE, ROOT, EXCEPTION])} || (${root} >> ${spans([...callee, EXCEPTION])}))${FIELDS}`;
+  }
+  const caller = spans([...own(source, attributes), CALLER]);
+  return `((${caller} > ${spans([...callee, CALLEE, EXCEPTION])}) || (${caller} > ${spans([...callee, CALLEE])} >> ${spans([...callee, EXCEPTION])}))${FIELDS}`;
+}
+
+/** The traces with the same exception of a service. The numbers and IDs in the message can differ. */
+export function exceptionQuery(
+  s: Service,
+  exception: { type: string; message: string },
+  attributes: Attributes
+): string {
+  const start = exception.message.slice(0, 200);
+  const regex = start
+    .split(VARIABLE_TEXT)
+    .map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'))
+    .join('.*');
+  return spans([
+    ...own(s, attributes),
+    exception.type ? `event.exception.type = ${quote(exception.type)}` : '',
+    start ? `event.exception.message =~ ${quote(`(?s)${regex}${start === exception.message ? '' : '.*'}`)}` : '',
+  ]);
+}

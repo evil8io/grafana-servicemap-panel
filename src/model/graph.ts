@@ -1,0 +1,673 @@
+import {
+  Call,
+  CardData,
+  Change,
+  EdgeData,
+  Group,
+  GroupState,
+  Kind,
+  Marks,
+  Origin,
+  ProblemKind,
+  Service,
+  ServiceGraph,
+  Stats,
+  VisibleGraph,
+} from '../types';
+
+export type Row = Record<string, string | number | null | undefined>;
+export interface Tables {
+  total: Row[];
+  failed: Row[];
+  serverP95: Row[];
+  clientP95: Row[];
+  serviceP95: Row[];
+  /** The latency of the callees as their callers see it. A callee without spans has only this latency. */
+  calleeP95: Row[];
+}
+export const NO_TABLES: Tables = { total: [], failed: [], serverP95: [], clientP95: [], serviceP95: [], calleeP95: [] };
+
+export interface Limits {
+  /** Percent of the calls. */
+  warning: number;
+  critical: number;
+  /** Times the earlier latency. */
+  slow: number;
+  verySlow: number;
+}
+
+const KIND_GROUP: Partial<Record<Kind, string>> = {
+  client: 'Clients',
+  database: 'Databases',
+  broker: 'Message brokers',
+  external: 'External hosts',
+};
+const KIND_WORDS: Partial<Record<Kind, string>> = {
+  client: 'clients',
+  database: 'databases',
+  broker: 'brokers',
+  external: 'hosts',
+};
+const KUBERNETES_HOST = /^([^.]+)\.([^.]+)\.svc(?:\.[^:]+)?(?::\d+)?$/;
+/** A host without spans is in the same location as its caller, but it can belong to another team. */
+const LOCATION = /cluster|cloud|region|zone|environment/;
+/** The map closes more levels of groups until it has at most this number of cards. */
+const MAX_CARDS = 80;
+
+const text = (x: string | number | null | undefined) => (x === null || x === undefined ? '' : String(x));
+const keyOf = (source: string, target: string) => JSON.stringify([source, target]);
+
+export const errorShare = (s: Stats) =>
+  s.rate === null ? null : s.rate ? Math.min(100, (100 * s.failed) / s.rate) : 0;
+export const severity = (s: Stats, limits: Limits) => {
+  const share = errorShare(s);
+  return share === null ? 0 : share >= limits.critical ? 3 : share >= limits.warning ? 2 : 1;
+};
+
+type Changed = Stats & { change?: Change };
+export const slowLevel = (s: Changed, limits: Limits) => {
+  const x = s.change?.slower ?? 1;
+  return x >= limits.verySlow ? 3 : x >= limits.slow ? 2 : 0;
+};
+/** Errors at the same level as in the earlier period are normal for the service, so they count one level less. */
+export const errorLevel = (s: Changed, limits: Limits) => {
+  const level = severity(s, limits);
+  return level > 1 && s.change?.earlier && !s.change.errors ? level - 1 : level;
+};
+/** 0 is unknown, 1 is healthy, 2 is a warning, 3 is critical. */
+export const levelOf = (s: Changed, limits: Limits) => Math.max(errorLevel(s, limits), slowLevel(s, limits));
+export const hasProblem = (s: Changed, limits: Limits) => severity(s, limits) > 1 || levelOf(s, limits) > 1;
+
+export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGraph {
+  const services = new Map<string, Service>();
+  const groups = new Map<string, Group>();
+
+  const addGroups = (path: Array<{ label: string; value: string }>) => {
+    let parent: string | null = null;
+    return path.map(({ label, value }, depth) => {
+      const id: string = JSON.stringify([parent, label, value]);
+      if (!groups.has(id)) {
+        groups.set(id, { id, title: value, label, depth, parent, groups: [], services: [] });
+        if (parent) {
+          groups.get(parent)!.groups.push(id);
+        }
+      }
+      parent = id;
+      return id;
+    });
+  };
+
+  // A database client that uses HTTP sends a database span and an HTTP span for one call. Tempo then adds two relations.
+  const pair = (row: Row) => JSON.stringify([row.client, row[`client_service_namespace`], row.server]);
+  const databases = new Set(tables.total.filter((r) => r.connection_type === 'database').map(pair));
+
+  // Without the labels of the caller and the callee, only the type of the relation shows which side sends spans.
+  const hasLabels = (row: Row, side: 'client' | 'server') =>
+    ['service_namespace', ...groupBy].some((l) => text(row[`${side}_${l}`]));
+  const instrumented = new Set<string>();
+  tables.total.forEach((row) => {
+    const type = text(row.connection_type);
+    // Tempo gives the name "user" to a caller without spans.
+    const virtualClient =
+      type === 'virtual_node' && (row.virtual_node === 'client' || row.client === 'user' || hasLabels(row, 'server'));
+    if (!virtualClient && !hasLabels(row, 'client')) {
+      instrumented.add(text(row.client));
+    }
+    if ((type === '' || virtualClient) && !hasLabels(row, 'server')) {
+      instrumented.add(text(row.server));
+    }
+  });
+
+  const describe = (row: Row, side: 'client' | 'server') => {
+    const raw = text(row[side]);
+    const labels = groupBy.map((label) => ({ label, value: text(row[`${side}_${label}`]) }));
+    const namespace = text(row[`${side}_service_namespace`]);
+    const identity = {
+      name: raw,
+      labels: { service_namespace: namespace, ...Object.fromEntries(labels.map((l) => [l.label, l.value])) },
+    };
+    const known = { name: raw, namespace, labels, identity, kind: 'service' as Kind };
+    if (hasLabels(row, side) || instrumented.has(raw)) {
+      return known;
+    }
+    if (side === 'client') {
+      return { ...known, kind: 'client' as Kind };
+    }
+    const type = text(row.connection_type);
+    const kind: Kind =
+      type === 'database' || databases.has(pair(row))
+        ? 'database'
+        : type === 'messaging_system'
+          ? 'broker'
+          : 'external';
+    const host = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
+    if (host && kind !== 'broker') {
+      // The DNS name of a Kubernetes Service contains the namespace.
+      const own = labels.map(({ label }) => ({
+        label,
+        value: label.includes('namespace') ? host[2] : LOCATION.test(label) ? text(row[`client_${label}`]) : '',
+      }));
+      return {
+        ...known,
+        name: host[1],
+        namespace: host[2],
+        labels: own,
+        kind: kind === 'database' ? kind : ('host' as Kind),
+      };
+    }
+    return { ...known, kind };
+  };
+
+  const serviceOf = (row: Row, side: 'client' | 'server'): Service => {
+    const d = describe(row, side);
+    const title = KIND_GROUP[d.kind];
+    const own = d.labels.filter((l) => l.value);
+    const path = title && !own.length ? [{ label: '', value: title }] : own;
+    const id = JSON.stringify([
+      ...path.map((p) => [p.label, p.value]),
+      path.some((p) => p.label === 'service_namespace') ? '' : d.namespace,
+      d.name,
+    ]);
+    let service = services.get(id);
+    if (!service) {
+      service = {
+        id,
+        name: d.name,
+        namespace: d.namespace,
+        kind: d.kind,
+        rate: null,
+        failed: 0,
+        p95: null,
+        long: false,
+        out: 0,
+        identities: [],
+        path: addGroups(path.length || !groupBy.length ? path : [{ label: '', value: 'Without a group' }]),
+      };
+      services.set(id, service);
+      if (service.path.length) {
+        groups.get(service.path[service.path.length - 1])!.services.push(id);
+      }
+    }
+    if (service.kind === 'host' && d.kind === 'service') {
+      service.kind = 'service';
+    }
+    const identity = JSON.stringify(d.identity);
+    if (!service.identities.some((i) => JSON.stringify(i) === identity)) {
+      service.identities.push(d.identity);
+    }
+    return service;
+  };
+
+  // The relations of one database can have two types. They are the same calls, so the larger value counts.
+  const add = (
+    table: Row[],
+    relation: (row: Row) => [Service, Service] | undefined,
+    apply: (s: Service, t: Service, value: number) => void
+  ) => {
+    const sums = new Map<string, { s: Service; t: Service; types: Map<string, number> }>();
+    table.forEach((row) => {
+      const sides = typeof row.value === 'number' && Number.isFinite(row.value) ? relation(row) : undefined;
+      if (sides) {
+        const key = keyOf(sides[0].id, sides[1].id);
+        const sum = sums.get(key) ?? { s: sides[0], t: sides[1], types: new Map() };
+        const type = sides[1].kind === 'database' ? text(row.connection_type) : '';
+        sum.types.set(type, (sum.types.get(type) ?? 0) + (row.value as number));
+        sums.set(key, sum);
+      }
+    });
+    sums.forEach(({ s, t, types }) => apply(s, t, Math.max(...types.values())));
+  };
+
+  const calls = new Map<string, Call>();
+  add(
+    tables.total,
+    (row) => [serviceOf(row, 'client'), serviceOf(row, 'server')],
+    (s, t, value) => {
+      calls.set(keyOf(s.id, t.id), {
+        source: s.id,
+        target: t.id,
+        rate: value,
+        failed: 0,
+        p95: null,
+        callerP95: null,
+        long: false,
+      });
+      t.rate = (t.rate ?? 0) + value;
+      s.out += value;
+    }
+  );
+  // The other tables add values to the relations of the first table. They do not add a relation.
+  const lookup = new Map<string, [Service, Service]>();
+  tables.total.forEach((row) => {
+    lookup.set(rowKey(row, groupBy), [serviceOf(row, 'client'), serviceOf(row, 'server')]);
+  });
+  const existing = (row: Row) => lookup.get(rowKey(row, groupBy));
+  add(tables.failed, existing, (s, t, value) => {
+    calls.get(keyOf(s.id, t.id))!.failed += value;
+    t.failed += value;
+  });
+  const addLatency = (stats: Stats | undefined, value: Row['value']) => {
+    if (!stats || stats.p95 !== null || typeof value !== 'number') {
+      return;
+    }
+    if (Number.isFinite(value)) {
+      stats.p95 = value;
+      stats.long = false;
+    } else if (Number.isNaN(value)) {
+      stats.long = true;
+    }
+  };
+  // The side without spans does not have a duration, so its histogram contains only zeros.
+  const isVirtual = (x: Service) => x.kind !== 'service';
+  const callLatency = (table: Row[], virtual: boolean) =>
+    table.forEach((row) => {
+      const sides = existing(row);
+      if (sides && isVirtual(sides[1]) === virtual) {
+        addLatency(calls.get(keyOf(sides[0].id, sides[1].id)), row.value);
+      }
+    });
+  tables.clientP95.forEach((row) => {
+    const sides = existing(row);
+    const call = sides && calls.get(keyOf(sides[0].id, sides[1].id));
+    if (call && call.callerP95 === null && typeof row.value === 'number' && Number.isFinite(row.value)) {
+      call.callerP95 = row.value;
+    }
+  });
+  callLatency(tables.serverP95, false);
+  callLatency(tables.clientP95, true);
+  const targets = new Map(tables.total.map((row) => [serverKey(row, groupBy), serviceOf(row, 'server')]));
+  tables.serviceP95.forEach((row) => {
+    const target = targets.get(serverKey(row, groupBy));
+    addLatency(target && !isVirtual(target) ? target : undefined, row.value);
+  });
+  const virtual = [...services.values()].filter((x) => isVirtual(x) && x.rate !== null);
+  const latencies = new Map(tables.calleeP95.map((row) => [text(row.server), row.value]));
+  virtual.forEach((x) => {
+    const shared = virtual.filter((y) => y.identities[0].name === x.identities[0].name).length > 1;
+    if (!shared && x.identities.length === 1) {
+      addLatency(x, latencies.get(x.identities[0].name));
+      return;
+    }
+    // The same host name in two groups is two hosts. The metrics do not separate them, so the slowest relation counts.
+    const own = [...calls.values()].filter((c) => c.target === x.id);
+    const known = own.flatMap((c) => (c.p95 === null ? [] : [c.p95]));
+    x.p95 = known.length ? Math.max(...known) : null;
+    x.long = !known.length && own.some((c) => c.long);
+  });
+  return { services, calls: [...calls.values()], groups };
+}
+
+const serverKey = (row: Row, groupBy: string[]) =>
+  JSON.stringify(['server', ...['service_namespace', ...groupBy].map((l) => `server_${l}`)].map((l) => text(row[l])));
+const rowKey = (row: Row, groupBy: string[]) =>
+  JSON.stringify([
+    ...['client', 'connection_type', ...['service_namespace', ...groupBy].map((l) => `client_${l}`)].map((l) =>
+      text(row[l])
+    ),
+    serverKey(row, groupBy),
+  ]);
+
+const statsOf = ({ rate, failed, p95, long }: Stats): Stats => ({ rate, failed, p95, long });
+
+/**
+ * Replaces the values of the complete time range with the values of its last minutes. A service that did not get calls in
+ * these minutes stays on the map.
+ */
+export function withRecent(average: ServiceGraph, recent: ServiceGraph): ServiceGraph {
+  const calls = new Map(recent.calls.map((c) => [keyOf(c.source, c.target), c]));
+  const none = (s: Stats): Stats => ({ rate: s.rate === null ? null : 0, failed: 0, p95: null, long: false });
+  return {
+    ...average,
+    services: new Map(
+      [...average.services].map(([id, s]) => {
+        const r = recent.services.get(id);
+        return [id, { ...s, ...(r ? statsOf(r) : none(s)), out: r?.out ?? 0, average: statsOf(s) }];
+      })
+    ),
+    calls: average.calls.map((c) => {
+      const r = calls.get(keyOf(c.source, c.target));
+      return { ...c, ...(r ? statsOf(r) : none(c)), callerP95: r?.callerP95 ?? null, average: statsOf(c) };
+    }),
+  };
+}
+
+/**
+ * The normal state of each service and each relation: the lowest share of errors and the lowest latency of the periods. A
+ * problem that is in one of the periods is then not normal. The seconds are the length of each period.
+ */
+export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }>): ServiceGraph {
+  const enough = (s: Stats, seconds: number) => (s.rate ?? 0) * seconds >= MIN_CALLS;
+  const best = <T extends Stats>(list: Array<{ s: T; seconds: number }>): T => {
+    const usable = list.filter(({ s, seconds }) => enough(s, seconds));
+    const all = (usable.length ? usable : list).map(({ s }) => s);
+    const share = Math.min(...all.map((s) => errorShare(s) ?? 0));
+    const times = all.flatMap((s) => (s.p95 === null ? [] : [s.p95]));
+    const [first] = all;
+    return {
+      ...first,
+      failed: ((first.rate ?? 0) * share) / 100,
+      p95: times.length ? Math.min(...times) : null,
+      long: !times.length && all.some((s) => s.long),
+    };
+  };
+  const services = new Map<string, Array<{ s: Service; seconds: number }>>();
+  const calls = new Map<string, Array<{ s: Call; seconds: number }>>();
+  periods.forEach(({ graph, seconds }) => {
+    graph.services.forEach((s, id) => services.set(id, [...(services.get(id) ?? []), { s, seconds }]));
+    graph.calls.forEach((c) => {
+      const key = keyOf(c.source, c.target);
+      calls.set(key, [...(calls.get(key) ?? []), { s: c, seconds }]);
+    });
+  });
+  return {
+    groups: new Map(),
+    services: new Map([...services].map(([id, list]) => [id, best(list)])),
+    calls: [...calls.values()].map(best),
+  };
+}
+
+/** With fewer calls, one call changes the share of errors or the latency too much. */
+const MIN_FAILED = 3;
+const MIN_CALLS = 10;
+
+/** Adds the difference to the same services and relations in an earlier period. The values are from "seconds" seconds. */
+export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph, seconds: number): ServiceGraph {
+  if (!earlier.calls.length) {
+    return now;
+  }
+  const before = new Map(earlier.calls.map((c) => [keyOf(c.source, c.target), c]));
+  const change = (s: Stats, old: Stats | undefined): Change => {
+    const share = errorShare(s) ?? 0;
+    const oldShare = old ? (errorShare(old) ?? 0) : 0;
+    const before = old?.p95 ?? null;
+    const enough = (s.rate ?? 0) * seconds >= MIN_CALLS;
+    const slower =
+      !enough || !before
+        ? 1
+        : s.long
+          ? Infinity
+          : s.p95 !== null && s.p95 - before >= 0.02
+            ? Math.max(1, s.p95 / before)
+            : 1;
+    return {
+      isNew: !old,
+      errors: share - oldShare >= 1 && share >= 2 * oldShare && s.failed * seconds >= MIN_FAILED && (!!old || enough),
+      slower,
+      earlier: old && statsOf(old),
+    };
+  };
+  return {
+    ...now,
+    services: new Map([...now.services].map(([id, s]) => [id, { ...s, change: change(s, earlier.services.get(id)) }])),
+    calls: now.calls.map((c) => ({ ...c, change: change(c, before.get(keyOf(c.source, c.target))) })),
+  };
+}
+
+/** The map marks only the most probable causes. With more marks, a user does not know where to start. */
+export const MAX_ORIGINS = 3;
+
+/**
+ * The services where a problem starts, with the most probable cause first. Such a service has a problem, but it does not
+ * call another service with a problem. New problems are more important than problems that were there before, and critical
+ * problems are more important than warnings. The less important problems count only without more important ones.
+ */
+export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
+  const others = graph.calls.filter((c) => c.source !== c.target);
+  const changed = (s: Changed) =>
+    !!s.change && (slowLevel(s, limits) > 1 || (s.change.errors && severity(s, limits) > 1));
+  const isNew = (c: Call) => changed(c) && changed(graph.services.get(c.target)!);
+  // A new relation with only a few calls does not show a problem.
+  const isRare = (c: Call) => !!c.change?.isNew && !c.change.errors;
+  const fails = (c: Call, level: number) =>
+    !isRare(c) &&
+    levelOf(c, limits) >= level &&
+    // One caller with a few calls can have more errors by chance, which is not a problem of the service.
+    levelOf(graph.services.get(c.target)!, limits) >= level;
+  const choices: Array<[boolean, Call[]]> = [
+    [true, others.filter((c) => isNew(c) && fails(c, 3))],
+    [true, others.filter((c) => isNew(c) && fails(c, 2))],
+    [false, others.filter((c) => fails(c, 3))],
+    [false, others.filter((c) => fails(c, 2))],
+  ];
+  const [fresh, calls] = choices.find(([, list]) => list.length) ?? [false, []];
+  const compared = others.some((c) => c.change);
+  return deepest(graph, calls)
+    .map((id) => {
+      const own = calls.filter((c) => c.target === id);
+      const errors = own.some((c) => errorLevel(c, limits) > 1);
+      const kind: ProblemKind = errors ? 'errors' : 'latency';
+      // The number of calls per second with the problem.
+      const impact = own.reduce((sum, c) => sum + (errors ? c.failed : (c.rate ?? 0)), 0);
+      const level = Math.max(...own.map((c) => levelOf(c, limits)));
+      return { service: graph.services.get(id)!, kind, isNew: compared ? fresh : undefined, impact, level };
+    })
+    .sort((a, b) => b.level - a.level || b.impact - a.impact)
+    .slice(0, MAX_ORIGINS)
+    .map(({ service, kind, isNew }) => ({ service, kind, isNew }));
+}
+
+/** The services at the end of the relations. */
+function deepest(graph: ServiceGraph, calls: Call[]): string[] {
+  const next = new Map<string, string[]>();
+  calls.forEach((c) => next.set(c.source, [...(next.get(c.source) ?? []), c.target]));
+  const reach = new Map<string, Set<string>>();
+  const reachable = (id: string) => {
+    let seen = reach.get(id);
+    if (!seen) {
+      seen = new Set<string>();
+      const todo = [id];
+      while (todo.length) {
+        (next.get(todo.pop()!) ?? []).forEach((t) => {
+          if (!seen!.has(t)) {
+            seen!.add(t);
+            todo.push(t);
+          }
+        });
+      }
+      reach.set(id, seen);
+    }
+    return seen;
+  };
+  // Services can call each other in a loop. Then each of them calls a service with a problem, and the worst one counts.
+  const rank = (id: string) => graph.services.get(id)!;
+  const done = new Set<string>();
+  return [...new Set(calls.map((c) => c.target))]
+    .filter((id) => [...reachable(id)].every((t) => reachable(t).has(id)))
+    .sort((a, b) => rank(b).failed - rank(a).failed || (rank(b).change?.slower ?? 1) - (rank(a).change?.slower ?? 1))
+    .filter((id) => {
+      const first = !done.has(id);
+      [id, ...reachable(id)].forEach((t) => done.add(t));
+      return first;
+    });
+}
+
+/** The groups by their titles. The URL contains the titles, because they are shorter than the IDs. */
+const titlesOf = (graph: ServiceGraph, id: string): string[] => {
+  const g = graph.groups.get(id)!;
+  return [...(g.parent ? titlesOf(graph, g.parent) : []), g.title];
+};
+const samePath = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+export function groupStates(graph: ServiceGraph, state: GroupState): Map<string, boolean> {
+  const result = new Map<string, boolean>();
+  graph.groups.forEach((g) => {
+    const path = titlesOf(graph, g.id);
+    if (state.open.some((p) => samePath(p, path))) {
+      result.set(g.id, true);
+    } else if (state.closed.some((p) => samePath(p, path))) {
+      result.set(g.id, false);
+    } else if (state.all !== undefined) {
+      // "Close all" closes the inner groups, so that the map still shows the outer groups.
+      result.set(g.id, state.all || g.groups.length > 0);
+    }
+  });
+  return result;
+}
+
+export function toggleGroup(graph: ServiceGraph, state: GroupState, id: string, open: boolean): GroupState {
+  const path = titlesOf(graph, id);
+  const without = (list: string[][]) => list.filter((p) => !samePath(p, path));
+  return {
+    ...state,
+    open: open ? [...without(state.open), path] : without(state.open),
+    closed: open ? without(state.closed) : [...without(state.closed), path],
+  };
+}
+
+export function members(graph: ServiceGraph, id: string): string[] {
+  const group = graph.groups.get(id)!;
+  return [...group.services, ...group.groups.flatMap((g) => members(graph, g))];
+}
+
+/** The depth from which the groups are closed. Infinity keeps all groups open. */
+function closedDepth(graph: ServiceGraph, collapseAbove: number): number {
+  if (graph.services.size <= collapseAbove) {
+    return Infinity;
+  }
+  const sizes = new Map([...graph.groups.keys()].map((id) => [id, members(graph, id).length]));
+  const count = (depth: number): number => {
+    const visit = (g: Group): number =>
+      g.depth >= depth && (sizes.get(g.id) ?? 0) > 1
+        ? 1
+        : g.services.length + g.groups.reduce((sum, id) => sum + visit(graph.groups.get(id)!), 0);
+    return [...graph.groups.values()].filter((g) => !g.parent).reduce((sum, g) => sum + visit(g), 0);
+  };
+  let depth = Math.max(0, ...[...graph.groups.values()].map((g) => g.depth));
+  while (depth > 0 && count(depth) > MAX_CARDS) {
+    depth -= 1;
+  }
+  return depth;
+}
+
+/** The state contains the groups that the user opened or closed. The other groups have the default state. */
+export function buildVisibleGraph(
+  graph: ServiceGraph,
+  state: Map<string, boolean>,
+  collapseAbove: number,
+  limits: Limits,
+  marks: Map<string, Marks> = new Map()
+): VisibleGraph {
+  const closedFrom = closedDepth(graph, collapseAbove);
+  const cards = new Map<string, CardData>();
+  const cardOf = new Map<string, string>();
+  const open = new Map<string, number>();
+
+  // The search also finds the names of the groups.
+  const titles = (s: Service) => s.path.map((id) => graph.groups.get(id)!.title);
+  const addCard = (id: string, parent: string) => {
+    const s = graph.services.get(id)!;
+    cards.set(id, {
+      ...s,
+      title: s.name,
+      subtitle: s.namespace,
+      parent,
+      size: 1,
+      failing: 0,
+      slow: 0,
+      level: levelOf(s, limits),
+      words: '',
+      marks: marks.get(id) ?? {},
+      ids: [id],
+      names: [s.name, ...titles(s)],
+    });
+    cardOf.set(id, id);
+  };
+  const visit = (group: Group) => {
+    const ids = members(graph, group.id);
+    if (!ids.length) {
+      return;
+    }
+    const innermost = !group.groups.length && closedFrom !== Infinity;
+    const isOpen = ids.length === 1 || (state.get(group.id) ?? !(innermost || group.depth >= closedFrom));
+    if (isOpen) {
+      open.set(group.id, ids.length);
+      group.services.forEach((id) => addCard(id, group.id));
+      group.groups.forEach((g) => visit(graph.groups.get(g)!));
+      return;
+    }
+    const all = ids.map((id) => graph.services.get(id)!);
+    const own = ids.flatMap((id) => marks.get(id) ?? []);
+    const origins = own.flatMap((m) => m.origin ?? []);
+    const entry = own.reduce((sum, m) => sum + (m.entry ?? 0), 0);
+    cards.set(group.id, {
+      id: group.id,
+      title: group.title,
+      subtitle: group.label,
+      kind: 'group',
+      parent: group.parent ?? '',
+      rate: entry || null,
+      failed: 0,
+      p95: null,
+      long: false,
+      out: 0,
+      size: ids.length,
+      failing: all.filter((s) => errorLevel(s, limits) > 1).length,
+      slow: all.filter((s) => slowLevel(s, limits) > 1).length,
+      level: Math.max(...all.map((s) => levelOf(s, limits))),
+      marks: {
+        origin: origins.sort((a, b) => (a.rank ?? 1) - (b.rank ?? 1))[0],
+        events: own.flatMap((m) => m.events ?? []).sort((a, b) => a.time - b.time),
+        alerts: own.flatMap((m) => m.alerts ?? []),
+        entry: entry || undefined,
+        context: own.length === ids.length && own.every((m) => m.context),
+      },
+      words: (!group.label && KIND_WORDS[all[0].kind]) || 'services',
+      ids,
+      names: all.flatMap((s) => [s.name, ...titles(s)]),
+    });
+    ids.forEach((id) => cardOf.set(id, group.id));
+  };
+  [...graph.groups.values()].filter((g) => !g.parent).forEach(visit);
+  graph.services.forEach((s) => !s.path.length && addCard(s.id, ''));
+
+  const edges = new Map<string, EdgeData>();
+  graph.calls.forEach((call) => {
+    const source = cardOf.get(call.source)!;
+    const target = cardOf.get(call.target)!;
+    if (source === target && (call.source !== call.target || cards.get(source)!.kind === 'group')) {
+      return;
+    }
+    const id = keyOf(source, target);
+    const edge = edges.get(id) ?? {
+      id,
+      source,
+      target,
+      rate: 0,
+      failed: 0,
+      p95: null,
+      long: false,
+      calls: [],
+      level: 0,
+    };
+    edge.rate = (edge.rate ?? 0) + (call.rate ?? 0);
+    edge.failed += call.failed;
+    // The p95 of more than one relation needs the histograms, so a combined line shows the highest p95.
+    edge.p95 = call.p95 === null ? edge.p95 : Math.max(edge.p95 ?? 0, call.p95);
+    edge.calls.push(call);
+    edge.level = Math.max(edge.level, levelOf(call, limits));
+    edges.set(id, edge);
+  });
+  edges.forEach((e) => {
+    e.long = e.p95 === null && e.calls.some((c) => c.long);
+    const changes = e.calls.flatMap((c) => (c.change ? [c.change] : []));
+    if (changes.length) {
+      e.change = {
+        isNew: changes.length === e.calls.length && changes.every((c) => c.isNew),
+        errors: changes.some((c) => c.errors),
+        slower: Math.max(...changes.map((c) => c.slower)),
+        earlier: e.calls.length === 1 ? changes[0].earlier : undefined,
+      };
+    }
+    e.average = e.calls.length === 1 ? e.calls[0].average : undefined;
+    const source = cards.get(e.source)!;
+    const target = cards.get(e.target)!;
+    if (target.kind === 'group') {
+      target.rate = (target.rate ?? 0) + (e.rate ?? 0);
+      target.failed += e.failed;
+    }
+    if (source.kind === 'group') {
+      source.out += e.rate ?? 0;
+    }
+  });
+  return { cards, edges: [...edges.values()], open };
+}

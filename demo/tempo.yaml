@@ -1,0 +1,65 @@
+stream_over_http_enabled: true
+
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+metrics_generator:
+  processor:
+    service_graphs:
+      dimensions:
+        - service.namespace
+        - k8s.cluster.name
+        - k8s.namespace.name
+        - cloud.provider
+        - deployment.environment.name
+        - team.name
+      # Labels become client_<name> and server_<name>.
+      enable_client_server_prefix: true
+      # Spans to databases and external hosts have no server span. These
+      # attributes name the virtual node, the first one that is set wins.
+      peer_attributes:
+        - peer.service
+        - db.namespace
+        - db.system.name
+        - server.address
+      enable_messaging_system_latency_histogram: true
+    span_metrics:
+      dimensions:
+        - service.namespace
+        - error.type
+        - http.response.status_code
+        - rpc.grpc.status_code
+        - k8s.cluster.name
+      enable_target_info: true
+  storage:
+    path: /var/tempo/generator/wal
+    remote_write:
+      - url: http://prometheus:9090/api/v1/write
+        send_native_histograms: true
+        send_exemplars: true
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+overrides:
+  defaults:
+    metrics_generator:
+      processors: [service-graphs, span-metrics]
+      # Writes native and classic histograms.
+      generate_native_histograms: both
+
+usage_report:
+  reporting_enabled: false

@@ -1,0 +1,11 @@
+groups:
+  - name: demo
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum by (server, server_service_namespace, server_k8s_cluster_name) (rate(traces_service_graph_request_failed_total{connection_type=""}[5m]))
+            / sum by (server, server_service_namespace, server_k8s_cluster_name) (rate(traces_service_graph_request_total{connection_type=""}[5m]))
+            > 0.05
+        for: 2m
+        labels:
+          severity: critical

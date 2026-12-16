@@ -1,53 +1,47 @@
-<!-- This README file is going to be the one displayed on the Grafana.com website for your plugin. Uncomment and replace the content here before publishing.
+# Service map panel for Grafana
 
-Remove any remaining comments before publishing as these may be displayed on Grafana.com -->
+See which services call each other, which one is failing, and where the problem starts.
 
-# Servicemap
+![The service map during an incident. The side panel shows the failing service, its new version, and the exception.](https://raw.githubusercontent.com/evil8io/grafana-servicemap-panel/main/src/img/screenshot-map.png)
 
-<!-- To help maximize the impact of your README and improve usability for users, we propose the following loose structure:
+> This plugin is new and not in the Grafana catalog yet. You can [install it from a release](https://github.com/evil8io/grafana-servicemap-panel/blob/main/docs/setup.md#install-the-plugin).
 
-**BEFORE YOU BEGIN**
-- Ensure all links are absolute URLs so that they will work when the README is displayed within Grafana and Grafana.com
-- Write for the people using your plugin, not for developers working on it. Development and contribution instructions belong in a separate CONTRIBUTING.md file
-- Be inspired ✨
-  - [grafana-polystat-panel](https://github.com/grafana/grafana-polystat-panel)
-  - [volkovlabs-variable-panel](https://github.com/volkovlabs/volkovlabs-variable-panel)
+## What you can do
 
-**ADD SOME BADGES**
+- **Find the cause.** "Look here first" names the services where errors or slowdowns start. Click one to see it on the map, with new versions, restarts, and firing alerts.
+- **Understand your architecture.** See which services, databases, and external systems depend on each other, with live traffic on every connection.
+- **See what changed.** Services that got slower or fail more often than before stand out. Errors that are normal for a service do not.
+- **Open the details.** Click a service or a line to see its graphs, callers, callees, errors, exceptions with stack traces, slowest operations, and where the time goes.
+- **Jump to traces and logs.** Every service and every call links to the matching traces and logs.
+- **Keep large systems readable.** Group services by cluster, namespace, or any other label. Open only the groups you need.
+- **Focus.** Show one service or namespace with its callers and callees, or only the calls with problems.
+- **Use a list** when you want to sort services instead of following lines.
+- **Share what you see.** The URL contains your view.
+- **Ask the Grafana Assistant** to explain a service or the complete map, if you use it.
 
-Badges convey useful information at a glance for users whether in the Catalog or viewing the source code. You can use the generator on [Shields.io](https://shields.io/badges/dynamic-json-badge) together with the Grafana.com API
-to create dynamic badges that update automatically when you publish a new version to the marketplace.
+![The list view, with the services that need attention first.](https://raw.githubusercontent.com/evil8io/grafana-servicemap-panel/main/src/img/screenshot-list.png)
 
-- For the URL parameter use `https://grafana.com/api/plugins/your-plugin-id`.
-- Example queries:
-  - Downloads: `$.downloads`
-  - Catalog Version: `$.version`
-  - Grafana Dependency: `$.grafanaDependency`
-  - Signature Type: `$.versionSignatureType`
-- Optionally, for the logo parameter use `grafana`.
+## Get started
 
-Full example: ![Dynamic JSON Badge](https://img.shields.io/badge/dynamic/json?logo=grafana&query=$.version&url=https://grafana.com/api/plugins/grafana-polystat-panel&label=Marketplace&prefix=v&color=F47A20)
+You need Grafana 13.2 or later, and service graph metrics from Tempo, Grafana Cloud, Grafana Alloy, or the OpenTelemetry Collector.
 
-Consider other [badges](https://shields.io/badges) as you feel appropriate for your project.
+- [Requirements and setup](https://github.com/evil8io/grafana-servicemap-panel/blob/main/docs/setup.md)
+- [How to read the map](https://github.com/evil8io/grafana-servicemap-panel/blob/main/docs/reading-the-map.md)
 
-## Overview / Introduction
-Provide one or more paragraphs as an introduction to your plugin to help users understand why they should use it.
+Want to try it first? Clone the repository and start the demo shop:
 
-Consider including screenshots:
-- in [plugin.json](https://grafana.com/developers/plugin-tools/reference/plugin-json#info) include them as relative links.
-- in the README ensure they are absolute URLs.
+```bash
+npm install
+npm run build
+docker compose up
+```
 
-## Requirements
-List any requirements or dependencies they may need to run the plugin.
-
-## Getting Started
-Provide a quick start on how to configure and use the plugin.
-
-## Documentation
-If your project has dedicated documentation available for users, provide links here. For help in following Grafana's style recommendations for technical documentation, refer to our [Writer's Toolkit](https://grafana.com/docs/writers-toolkit/).
+Then open http://localhost:3000.
 
 ## Contributing
-Do you want folks to contribute to the plugin or provide feedback through specific means? If so, link to your issue tracker and to a CONTRIBUTING.md file in your repository.
 
-Don't include installation, build, or development setup instructions in this README. Put them in CONTRIBUTING.md instead. Plugin submissions whose README contains these instructions are rejected.
--->
+Issues and pull requests are welcome. See [CONTRIBUTING.md](https://github.com/evil8io/grafana-servicemap-panel/blob/main/CONTRIBUTING.md).
+
+## License
+
+[Apache-2.0](https://github.com/evil8io/grafana-servicemap-panel/blob/main/LICENSE). The plugin contains [elkjs](https://github.com/kieler/elkjs) (EPL-2.0) and [React Flow](https://github.com/xyflow/xyflow) (MIT).

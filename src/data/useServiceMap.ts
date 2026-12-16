@@ -1,0 +1,289 @@
+import { useEffect, useState } from 'react';
+import { dateTime, TimeRange } from '@grafana/data';
+import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, Tables, withRecent } from '../model/graph';
+import { byJob } from '../model/marks';
+import { Names, namesOf } from '../model/names';
+import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
+import { candidates, metricSelector } from '../model/spanMetrics';
+import { Compare, ServiceGraph, ServiceMapOptions, View } from '../types';
+import { loadVersions } from './useMarks';
+import { errorText, labelNames, labelValues, query, Source, toRows, toSeries } from './api';
+
+export interface Metadata {
+  /** The labels that exist for the caller and for the callee, without the prefix. The keys are the normal form. */
+  labels: Map<string, string>;
+  /** The label names of the service graph metrics. */
+  names: Names;
+  latency: Latency;
+  /** The metric with the number of spans. */
+  spans?: string;
+  /** The matchers of the panel and the toolbar. */
+  filter: string[];
+  spanNames: Names;
+}
+
+export const rangeSeconds = (range: TimeRange) =>
+  Math.max(60, Math.round((range.to.valueOf() - range.from.valueOf()) / 1000));
+
+async function loadMetadata(
+  source: Source,
+  range: TimeRange,
+  options: ServiceMapOptions
+): Promise<Omit<Metadata, 'filter'>> {
+  const server = `${PREFIX}_server`;
+  const presets = candidates(options.spanSource, options.spanNamespace);
+  const wanted = ['_seconds', '_seconds_bucket', '', '_bucket'].map((suffix) => server + suffix);
+  const regex = [...wanted, ...presets].map((n) => n.replaceAll('.', '[.]')).join('|');
+  const [all, metrics] = await Promise.all([
+    labelNames(source, range, `${PREFIX}_total`),
+    labelValues(source, range, `{__name__=~"${regex}"}`, '__name__'),
+  ]);
+  // A metric store that does not change the OpenTelemetry names does not add the unit to the name.
+  const suffix =
+    metrics.includes(server) || metrics.includes(`${server}_bucket`)
+      ? metrics.some((m) => m.startsWith(`${server}_seconds`))
+        ? '_seconds'
+        : ''
+      : '_seconds';
+  const classic = metrics.includes(`${server}${suffix}_bucket`);
+  const native =
+    options.histograms === 'native' ||
+    (options.histograms === 'auto' && (metrics.includes(`${server}${suffix}`) || !classic));
+  const limit = options.ignoreLongerThan || 0;
+  const spans = presets.find((s) => metrics.includes(s));
+  const [buckets, spanLabels] = await Promise.all([
+    native || !limit ? [] : labelValues(source, range, `${server}${suffix}_bucket`, 'le'),
+    spans ? labelNames(source, range, metricSelector(spans, [])) : [],
+  ]);
+  const names = namesOf(all);
+  const labels = [...names]
+    .filter(([name]) => name.startsWith('client_') && names.has(name.replace('client_', 'server_')))
+    .map(([name, real]): [string, string] => [name.slice('client_'.length), real.slice('client_'.length)])
+    .sort(([x], [y]) => x.localeCompare(y));
+  return {
+    labels: new Map(labels),
+    names,
+    latency: { native, suffix, limit, buckets },
+    spans,
+    spanNames: namesOf(spanLabels),
+  };
+}
+
+async function loadTables(
+  source: Source,
+  range: TimeRange,
+  groupBy: string[],
+  matchers: string[],
+  window: Window,
+  metadata: Metadata
+) {
+  const { server, both } = sideLabels(metadata.names, groupBy);
+  const l = metadata.latency;
+  const counts = query(source, range, {
+    total: `${sumRate('total', matchers, window, both)} > 0`,
+    failed: `${sumRate('failed_total', matchers, window, both)} > 0`,
+  });
+  // The map is also useful without latency, for example when the data source does not support a function of the query.
+  const latencies = query(source, range, {
+    serverP95: latency('server', matchers, window, both, l),
+    clientP95: latency('client', matchers, window, both, l),
+    serviceP95: latency('server', matchers, window, server, l),
+    calleeP95: latency('client', matchers, window, ['server'], l),
+  }).catch((e) => ({ error: errorText(e) }));
+  const [a, b] = await Promise.all([counts, latencies]);
+  const tables: Tables = { ...NO_TABLES, total: toRows(a.total), failed: toRows(a.failed) };
+  if ('error' in b) {
+    return { tables, notice: `The latency is not available: ${b.error}` };
+  }
+  return {
+    tables: {
+      ...tables,
+      serverP95: toRows(b.serverP95),
+      clientP95: toRows(b.clientP95),
+      serviceP95: toRows(b.serviceP95),
+      calleeP95: toRows(b.calleeP95),
+    },
+    notice: '',
+  };
+}
+
+/** The length of the last part of the time range with "recent" values. A short time range does not have such a part. */
+const RECENT_SECONDS = 300;
+export const recentSeconds = (range: TimeRange) =>
+  rangeSeconds(range) >= 2 * RECENT_SECONDS ? RECENT_SECONDS : undefined;
+
+export const COMPARE_TEXT: Record<Exclude<Compare, 'off'>, string> = {
+  auto: 'the previous period and 1 day earlier',
+  previous: 'the previous period',
+  '1h': '1 hour earlier',
+  '1d': '1 day earlier',
+  '7d': '1 week earlier',
+  version: 'the time before the last new version',
+};
+
+const DAY = 86400;
+/** The first minutes of the data of the last day. New metrics do not have data of the day before. */
+async function startOfData(source: Source, range: TimeRange, matchers: string[]): Promise<Period | undefined> {
+  const { total } = await query(
+    source,
+    { ...range, from: dateTime(range.to.valueOf() - DAY * 1000) },
+    { total: sumRate('total', matchers, { range: `${RECENT_SECONDS}s` }) },
+    { points: DAY / RECENT_SECONDS }
+  );
+  const [series] = toSeries(total);
+  const first = series?.times.find((_, i) => (series.values[i] ?? 0) > 0);
+  const offset = first === undefined ? 0 : Math.round((range.to.valueOf() - first) / 1000) - RECENT_SECONDS;
+  return offset >= 2 * RECENT_SECONDS ? { seconds: RECENT_SECONDS, offset } : undefined;
+}
+
+interface Period {
+  seconds: number;
+  /** Seconds between the end of the period and the end of the time range. */
+  offset: number;
+}
+
+/** The last new version of the service in the focus, or of all services. */
+async function lastVersion(source: Source, range: TimeRange, graph: ServiceGraph, focus?: string) {
+  const versions = await loadVersions(source, range, byJob(graph));
+  const list = [...versions]
+    .filter(([id]) => focus === undefined || id === focus)
+    .flatMap(([id, events]) => events.map((e) => ({ ...e, service: graph.services.get(id)!.name })));
+  return list.sort((a, b) => b.time - a.time)[0];
+}
+
+export interface ServiceMapData {
+  graph?: ServiceGraph;
+  metadata?: Metadata;
+  /** The groups and the filters of the graph. The graph of a new selection arrives later than the selection. */
+  scope: string;
+  loading: boolean;
+  error: string;
+  notices: string[];
+  /** The earlier period in words, for example "the previous period". */
+  comparedWith: string;
+}
+
+export function useServiceMap(
+  source: Source | undefined,
+  options: ServiceMapOptions,
+  view: View,
+  filter: string,
+  range: TimeRange,
+  refresh: number
+): ServiceMapData {
+  const [data, setData] = useState<Omit<ServiceMapData, 'loading'> & { key: string }>({
+    key: '',
+    scope: '',
+    error: '',
+    notices: [],
+    comparedWith: '',
+  });
+  const { groupBy, filters, compare, values } = view;
+  const focus = compare === 'version' ? view.focus?.id : undefined;
+  const key = JSON.stringify([
+    source,
+    groupBy,
+    filters,
+    compare,
+    values,
+    focus,
+    filter,
+    options.histograms,
+    options.ignoreLongerThan,
+    options.spanSource,
+    options.spanNamespace,
+    range.from.valueOf(),
+    range.to.valueOf(),
+    refresh,
+  ]);
+
+  useEffect(() => {
+    let current = true;
+    const load = async () => {
+      if (!source) {
+        throw new Error('Select a Prometheus data source in the panel options.');
+      }
+      const loaded = await loadMetadata(source, range, options);
+      const seconds = rangeSeconds(range);
+      const matchers = selectors(loaded.names, filters, filter);
+      const metadata: Metadata = { ...loaded, filter: matchers };
+      const load = (window: Window) => loadTables(source, range, groupBy, matchers, window, metadata);
+      const before = async ({ seconds: length, offset }: Period) => {
+        const result = await load({ range: `${length}s`, offset: `${offset}s` }).catch(() => undefined);
+        return result?.tables.total.length
+          ? { graph: buildServiceGraph(result.tables, groupBy), seconds: length }
+          : undefined;
+      };
+      const last = values === 'recent' ? recentSeconds(range) : undefined;
+      const previous: Period = { seconds, offset: seconds };
+      // An incident can be longer than the previous period, so the automatic comparison also uses the day before.
+      const fixed: Record<Compare, Period[]> = {
+        auto: seconds < DAY ? [previous, { seconds, offset: DAY }] : [previous],
+        previous: [previous],
+        '1h': [{ seconds, offset: 3600 }],
+        '1d': [{ seconds, offset: DAY }],
+        '7d': [{ seconds, offset: 7 * DAY }],
+        version: [],
+        off: [],
+      };
+      const [a, recent, ...earlier] = await Promise.all([
+        load({ range: `${seconds}s` }),
+        last ? load({ range: `${last}s` }).catch(() => undefined) : undefined,
+        ...fixed[compare].map(before),
+      ]);
+      const average = buildServiceGraph(a.tables, groupBy);
+      const graph = recent ? withRecent(average, buildServiceGraph(recent.tables, groupBy)) : average;
+      let periods = earlier;
+      let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
+      let noVersion = false;
+      if (compare === 'auto' && graph.calls.length && periods.some((p) => !p)) {
+        const start = await startOfData(source, range, matchers).catch(() => undefined);
+        periods = [periods[0], start && (await before(start))];
+        comparedWith = [periods[0] && 'the previous period', periods[1] && 'the start of the data']
+          .filter(Boolean)
+          .join(' and ');
+      }
+      if (compare === 'version') {
+        const version = await lastVersion(source, range, graph, focus).catch(() => undefined);
+        // One minute of distance, because the calls at the time of the change belong to both versions.
+        const offset = version && Math.ceil((range.to.valueOf() - version.time) / 1000) + 60;
+        periods = [offset ? await before({ seconds, offset }) : undefined];
+        noVersion = !version;
+        comparedWith = version ? `the time before ${version.text.toLowerCase()} of ${version.service}` : '';
+      }
+      const found = periods.filter((p) => p !== undefined);
+      const old = found.length ? normalOf(found) : undefined;
+      const missing = compare !== 'off' && !noVersion && !old && graph.calls.length > 0;
+      return {
+        graph: old ? compareGraphs(graph, old, recent && last ? last : seconds) : graph,
+        metadata,
+        scope: JSON.stringify([groupBy, filters]),
+        comparedWith: old ? comparedWith : '',
+        notices: [
+          a.notice,
+          noVersion ? 'The time range does not contain a new version, so the map does not show changes.' : '',
+          // Without an explicit selection, a new installation does not have earlier data and does not need a message.
+          missing && compare !== options.compare
+            ? 'The earlier period does not contain calls, so the map does not show changes.'
+            : '',
+        ].filter(Boolean),
+      };
+    };
+    // One refresh of the dashboard can change the time range and also send an event. The delay makes one load of it.
+    const timer = setTimeout(
+      () =>
+        load().then(
+          (next) => current && setData({ ...next, key, error: '' }),
+          (e) => current && setData((old) => ({ ...old, key, error: errorText(e) }))
+        ),
+      20
+    );
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+    // The key contains each value that changes the queries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return { ...data, loading: data.key !== key };
+}

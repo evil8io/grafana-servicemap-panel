@@ -1,35 +1,48 @@
 import { test, expect } from '@grafana/plugin-e2e';
 
-test('should display "No data" in case panel data is empty', async ({
-  gotoPanelEditPage,
-  readProvisionedDashboard,
-}) => {
-  const dashboard = await readProvisionedDashboard({ fileName: 'dashboard.json' });
-  const panelEditPage = await gotoPanelEditPage({ dashboard, id: '2' });
-  await expect(panelEditPage.panel.locator).toContainText('No data');
+test.describe('demo shop', () => {
+  test.beforeEach(async ({ gotoDashboardPage, readProvisionedDashboard, page }) => {
+    const dashboard = await readProvisionedDashboard({ fileName: 'dashboard.json' });
+    await gotoDashboardPage(dashboard);
+    // The generator and Tempo need some time after the start before the metrics exist.
+    await expect(page.getByRole('button', { name: /^Close prod-eu/ })).toBeVisible({ timeout: 120_000 });
+  });
+
+  test('opens the groups and the details of a service', async ({ page }) => {
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await page.getByRole('button', { name: 'Open all' }).click();
+    await page.keyboard.press('Escape');
+    // The map moves to the service, because it can be outside of the visible part.
+    await page.getByLabel('Find a service or group').fill('payment-service');
+    await expect(page.getByText(/^[12] match/)).toBeVisible();
+    await page.getByLabel('Find a service or group').press('Enter');
+    await page
+      .getByRole('button', { name: /^payment-service/ })
+      .first()
+      .click();
+    const details = page.getByRole('complementary', { name: 'Details' });
+    await expect(details).toContainText('payment-service');
+    await expect(details).toContainText('Callees');
+  });
+
+  test('shows the services as a list', async ({ page }) => {
+    await page.getByRole('radio', { name: 'List' }).check({ force: true });
+    await page
+      .getByRole('button', { name: /checkout-service/ })
+      .first()
+      .click();
+    await expect(page.getByRole('complementary', { name: 'Details' })).toContainText('checkout-service');
+  });
+
+  test('offers to remove the filters of an empty map', async ({ page }) => {
+    await page.getByLabel('Find a service or group').fill('does-not-exist');
+    await page.getByRole('button', { name: 'Only matches' }).click();
+    await page.getByRole('button', { name: 'Remove filters' }).click();
+    await expect(page.getByRole('button', { name: /^Close prod-eu/ })).toBeVisible();
+  });
 });
 
-test('should display circle when data is passed to the panel', async ({
-  panelEditPage,
-  readProvisionedDataSource,
-  page,
-}) => {
-  const ds = await readProvisionedDataSource({ fileName: 'datasources.yml' });
-  await panelEditPage.datasource.set(ds.name);
-  await panelEditPage.setVisualization('Servicemap');
-  await expect(page.getByTestId('simple-panel-circle')).toBeVisible();
-});
-
-test('should display series counter when "Show series counter" option is enabled', async ({
-  gotoPanelEditPage,
-  readProvisionedDashboard,
-  page,
-}) => {
-  const dashboard = await readProvisionedDashboard({ fileName: 'dashboard.json' });
-  const panelEditPage = await gotoPanelEditPage({ dashboard, id: '1' });
-  const options = panelEditPage.getCustomOptions('Servicemap');
-  const showSeriesCounter = options.getSwitch('Show series counter');
-
-  await showSeriesCounter.check();
-  await expect(page.getByTestId('simple-panel-series-counter')).toBeVisible();
+test('asks for a data source', async ({ panelEditPage, page }) => {
+  await panelEditPage.setVisualization('Service map');
+  await expect(page.getByText('Select a Prometheus data source in the panel options.')).toBeVisible();
 });

@@ -1,113 +1,47 @@
 # Service map panel for Grafana
 
-A Grafana panel plugin that shows the calls between services from service graph metrics.
+See which services call each other, which one is failing, and where the problem starts.
 
-This repository contains only the plugin template of Grafana. The requirements of the panel are in progress.
+![The service map during an incident. The side panel shows the failing service, its new version, and the exception.](https://raw.githubusercontent.com/evil8io/grafana-servicemap-panel/main/src/img/screenshot-map.png)
 
-## Getting started
+> This plugin is new and not in the Grafana catalog yet. You can [install it from a release](https://github.com/evil8io/grafana-servicemap-panel/blob/main/docs/setup.md#install-the-plugin).
 
-### Frontend
+## What you can do
 
-1. Install dependencies
+- **Find the cause.** "Look here first" names the services where errors or slowdowns start. Click one to see it on the map, with new versions, restarts, and firing alerts.
+- **Understand your architecture.** See which services, databases, and external systems depend on each other, with live traffic on every connection.
+- **See what changed.** Services that got slower or fail more often than before stand out. Errors that are normal for a service do not.
+- **Open the details.** Click a service or a line to see its graphs, callers, callees, errors, exceptions with stack traces, slowest operations, and where the time goes.
+- **Jump to traces and logs.** Every service and every call links to the matching traces and logs.
+- **Keep large systems readable.** Group services by cluster, namespace, or any other label. Open only the groups you need.
+- **Focus.** Show one service or namespace with its callers and callees, or only the calls with problems.
+- **Use a list** when you want to sort services instead of following lines.
+- **Share what you see.** The URL contains your view.
+- **Ask the Grafana Assistant** to explain a service or the complete map, if you use it.
 
-   ```bash
-   npm install
-   ```
+![The list view, with the services that need attention first.](https://raw.githubusercontent.com/evil8io/grafana-servicemap-panel/main/src/img/screenshot-list.png)
 
-2. Build plugin in development mode and run in watch mode
+## Get started
 
-   ```bash
-   npm run dev
-   ```
+You need Grafana 13.2 or later, and service graph metrics from Tempo, Grafana Cloud, Grafana Alloy, or the OpenTelemetry Collector.
 
-3. Build plugin in production mode
+- [Requirements and setup](https://github.com/evil8io/grafana-servicemap-panel/blob/main/docs/setup.md)
+- [How to read the map](https://github.com/evil8io/grafana-servicemap-panel/blob/main/docs/reading-the-map.md)
 
-   ```bash
-   npm run build
-   ```
+Want to try it first? Clone the repository and start the demo shop:
 
-4. Run the tests (using Jest)
+```bash
+npm install
+npm run build
+docker compose up
+```
 
-   ```bash
-   # Runs the tests and watches for changes, requires git init first
-   npm run test
+Then open http://localhost:3000.
 
-   # Exits after running all the tests
-   npm run test:ci
-   ```
+## Contributing
 
-5. Spin up a Grafana instance and run the plugin inside it (using Docker)
+Issues and pull requests are welcome. See [CONTRIBUTING.md](https://github.com/evil8io/grafana-servicemap-panel/blob/main/CONTRIBUTING.md).
 
-   ```bash
-   npm run server
-   ```
+## License
 
-6. Run the E2E tests (using Playwright)
-
-   ```bash
-   # Spins up a Grafana instance first that we tests against
-   npm run server
-
-   # If you wish to start a certain Grafana version. If not specified will use latest by default
-   GRAFANA_VERSION=11.3.0 npm run server
-
-   # Starts the tests
-   npm run e2e
-   ```
-
-7. Run the linter
-
-   ```bash
-   npm run lint
-
-   # or
-
-   npm run lint:fix
-   ```
-
-# Distributing your plugin
-
-When distributing a Grafana plugin either within the community or privately the plugin must be signed so the Grafana application can verify its authenticity. This can be done with the `@grafana/sign-plugin` package.
-
-_Note: It's not necessary to sign a plugin during development. The docker development environment that is scaffolded with `@grafana/create-plugin` caters for running the plugin without a signature._
-
-## Initial steps
-
-Before signing a plugin please read the Grafana [plugin publishing and signing criteria](https://grafana.com/legal/plugins/#plugin-publishing-and-signing-criteria) documentation carefully.
-
-`@grafana/create-plugin` has added the necessary commands and workflows to make signing and distributing a plugin via the grafana plugins catalog as straightforward as possible.
-
-Before signing a plugin for the first time please consult the Grafana [plugin signature levels](https://grafana.com/legal/plugins/#what-are-the-different-classifications-of-plugins) documentation to understand the differences between the types of signature level.
-
-1. Create a [Grafana Cloud account](https://grafana.com/signup).
-2. Make sure that the first part of the plugin ID matches the slug of your Grafana Cloud account.
-   - _You can find the plugin ID in the `plugin.json` file inside your plugin directory. For example, if your account slug is `acmecorp`, you need to prefix the plugin ID with `acmecorp-`._
-3. Create a Grafana Cloud API key with the `PluginPublisher` role.
-4. Keep a record of this API key as it will be required for signing a plugin
-
-## Signing a plugin
-
-### Using Github actions release workflow
-
-If the plugin is using the github actions supplied with `@grafana/create-plugin` signing a plugin is included out of the box. The [release workflow](./.github/workflows/release.yml) can prepare everything to make submitting your plugin to Grafana as easy as possible. Before being able to sign the plugin however a secret needs adding to the Github repository.
-
-1. Please navigate to "settings > secrets > actions" within your repo to create secrets.
-2. Click "New repository secret"
-3. Name the secret "GRAFANA_API_KEY"
-4. Paste your Grafana Cloud API key in the Secret field
-5. Click "Add secret"
-
-#### Push a version tag
-
-To trigger the workflow we need to push a version tag to github. This can be achieved with the following steps:
-
-1. Run `npm version <major|minor|patch>`
-2. Run `git push origin main --follow-tags`
-
-## Learn more
-
-Below you can find source code for existing app plugins and other related documentation.
-
-- [Basic panel plugin example](https://github.com/grafana/grafana-plugin-examples/tree/master/examples/panel-basic#readme)
-- [`plugin.json` documentation](https://grafana.com/developers/plugin-tools/reference/plugin-json)
-- [How to sign a plugin?](https://grafana.com/developers/plugin-tools/publish-a-plugin/sign-a-plugin)
+[Apache-2.0](https://github.com/evil8io/grafana-servicemap-panel/blob/main/LICENSE). The plugin contains [elkjs](https://github.com/kieler/elkjs) (EPL-2.0) and [React Flow](https://github.com/xyflow/xyflow) (MIT).
