@@ -34,6 +34,8 @@ export interface ServiceMapOptions {
   compare: Compare;
   values: Values;
   ignoreLongerThan: number;
+  /** Requests per second. */
+  minRate: number;
   warningErrors: number;
   criticalErrors: number;
   warningLatency: number;
@@ -100,6 +102,8 @@ export interface Stats {
   p95: number | null;
   /** All calls are longer than the limit of the panel, so the latency does not have a value. */
   long: boolean;
+  /** The service has fewer requests than the limit of the panel, so its errors and its latency are not a problem. */
+  quiet?: boolean;
 }
 
 export interface Change {

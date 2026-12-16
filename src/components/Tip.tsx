@@ -94,7 +94,7 @@ export function Tip({
 const fullName = (card: CardData | undefined, graph: ServiceGraph) =>
   card?.kind === 'group' && card.parent ? `${graph.groups.get(card.parent)?.title} / ${card.title}` : card?.title;
 
-function markTexts({ marks, kind }: CardData): string[] {
+function markTexts({ marks, kind, quiet }: CardData): string[] {
   return [
     marks.origin
       ? `The ${marks.origin.kind === 'errors' ? 'errors likely start' : 'slowdown likely starts'} ${kind === 'group' ? 'in this group' : 'here'}`
@@ -104,6 +104,7 @@ function markTexts({ marks, kind }: CardData): string[] {
       ({ text, last }) => `${text}, last at ${dateTimeFormat(last.time, { format: 'HH:mm' })}`
     ),
     ...(marks.alerts ?? []).slice(0, 3).map((a) => `Alert: ${a.name}`),
+    quiet ? 'Too few requests to count as a problem' : '',
     marks.context ? 'Not a match, but it calls one or is called by one' : '',
   ];
 }

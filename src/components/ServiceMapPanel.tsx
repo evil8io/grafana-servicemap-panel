@@ -9,7 +9,7 @@ import { useSameTraces } from '../data/useDetails';
 import { useLogos } from '../data/useLogos';
 import { useMarks } from '../data/useMarks';
 import { averageSeconds, rangeSeconds, recentSeconds, useServiceMap } from '../data/useServiceMap';
-import { buildVisibleGraph, groupStates, hasProblem, problemOrigins, toggleGroup } from '../model/graph';
+import { buildVisibleGraph, groupStates, hasProblem, markQuiet, problemOrigins, toggleGroup } from '../model/graph';
 import { askAboutMap } from '../model/explain';
 import { jobOf } from '../model/links';
 import { matcherValue, parseMatchers } from '../model/promql';
@@ -110,14 +110,18 @@ function ServiceMap({
   const own = replaceVariables(options.serviceFilter ?? '', undefined, matcherValue);
   const filters = useMemo(() => [...parseMatchers(own), ...view.filters], [own, view.filters]);
   const query = useMemo(() => ({ ...view, filters }), [view, filters]);
-  const { graph, metadata, scope, loading, error, notices, comparedWith } = useServiceMap(
-    source,
-    options,
-    query,
-    filter,
-    timeRange,
-    refresh
-  );
+  const {
+    graph: loaded,
+    metadata,
+    scope,
+    loading,
+    error,
+    notices,
+    comparedWith,
+  } = useServiceMap(source, options, query, filter, timeRange, refresh);
+
+  const minRate = options.minRate ?? 0.1;
+  const graph = useMemo(() => loaded && markQuiet(loaded, minRate), [loaded, minRate]);
 
   const limits = useMemo(
     () => ({

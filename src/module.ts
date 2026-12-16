@@ -196,6 +196,15 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       settings: { min: 0 },
     })
     .addNumberInput({
+      path: 'minRate',
+      name: 'Ignore problems below',
+      description:
+        'In requests per second. Errors and latency of a service with fewer requests are not marked. 0 marks all.',
+      category: values,
+      defaultValue: 0.1,
+      settings: { min: 0 },
+    })
+    .addNumberInput({
       path: 'warningErrors',
       name: 'Errors, orange from',
       description: 'Percent',

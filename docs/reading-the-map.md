@@ -12,6 +12,8 @@
 | Person                                      | Calls from clients that do not send traces, such as browsers        |
 | Wide line                                   | More calls                                                          |
 
+A service with fewer than 0.1 requests per second does not get a color, because a few failed calls do not show a problem. The last 5 minutes and the average must both be above this limit.
+
 You can change the limits in the panel options. The question mark on the map opens this legend.
 
 Logos show the programming language of a service, the type of a database, or the cloud provider of a cluster. They need `telemetry.sdk.language` and `cloud.provider` in `target_info`, and `db.system.name` in the span metrics. You can turn them off in the panel options.
