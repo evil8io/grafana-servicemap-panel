@@ -12,7 +12,10 @@ export function logLabels(names: Names, service: Service): Array<[string, string
   if (!names.has('service_name')) {
     return undefined;
   }
-  const own = Object.entries(service.identities[0]?.labels ?? {}).filter(([name, value]) => value && names.has(name));
+  // The metrics do not have labels for a host without spans. Its DNS name can contain the namespace.
+  const labels =
+    service.kind === 'service' ? (service.identities[0]?.labels ?? {}) : { service_namespace: service.namespace };
+  const own = Object.entries(labels).filter(([name, value]) => value && names.has(name));
   return [['service_name', service.name], ...own.map(([name, value]): [string, string] => [names.get(name)!, value])];
 }
 

@@ -84,6 +84,7 @@ describe('TraceQL', () => {
 describe('links', () => {
   const cart = {
     name: 'cart',
+    kind: 'service',
     rate: 1,
     identities: [{ name: 'cart', labels: { service_namespace: 'a|b', cluster: 'eu' } }],
   } as unknown as Service;

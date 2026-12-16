@@ -11,7 +11,7 @@ import {
 } from '@grafana/data';
 import { config } from '@grafana/runtime';
 import { Button, Icon, IconButton, LinkButton, ScrollContainer, useStyles2, useTheme2 } from '@grafana/ui';
-import { Source } from '../data/api';
+import { Source, toSeries } from '../data/api';
 import {
   graphQueries,
   Label,
@@ -24,8 +24,12 @@ import {
   useGraphs,
   useInfo,
   useLogs,
+  useSlow,
+  useTimeShares,
 } from '../data/useDetails';
-import { Metadata } from '../data/useServiceMap';
+import { Metadata, rangeSeconds } from '../data/useServiceMap';
+import { findings } from '../model/findings';
+import { SlowOperation, slowLimit } from '../model/slow';
 import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
 import { ServiceEvent } from '../model/events';
 import { askAboutRelation, askAboutService, Facts } from '../model/explain';
@@ -38,6 +42,8 @@ import {
   relationQuery,
   serviceExceptions,
   serviceQuery,
+  slowCalls,
+  slowRelation,
 } from '../model/traceql';
 import { exploreUrl, jobOf, logql, logsDrilldownUrl, TRACES_APP, tracesDrilldownUrl } from '../model/links';
 import { Call, Change, EdgeData, Marks, Selection, Service, ServiceGraph, ServiceMapOptions, Stats } from '../types';
@@ -45,6 +51,7 @@ import { ICONS } from './Elements';
 import { ExplainButton } from './ExplainButton';
 import { latencyText, rateText, shareText, slowerText, timeText } from './format';
 import { Graph } from './Graph';
+import { SlowOperations, TimeShares } from './SlowCalls';
 import { eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
 
 export const SIDE_WIDTH = 380;
@@ -184,58 +191,37 @@ function Values({
   );
 }
 
-/** What the map found out about the service. */
-function Findings({
-  service,
-  graph,
-  marks,
-  limits,
-}: {
-  service: Service;
-  graph: ServiceGraph;
-  marks?: Marks;
-  limits: Limits;
-}) {
+function Alerts({ alerts }: { alerts?: Marks['alerts'] }) {
   const s = useStyles2(styles);
-  const theme = useTheme2();
-  const level = levelOf(service, limits);
-  const version = marks?.events?.filter((e) => e.kind === 'version').at(-1);
-  const loops = marks?.origin
-    ? graph.calls
-        .filter(
-          (c) =>
-            c.source === service.id &&
-            c.target !== service.id &&
-            levelOf(c, limits) > 1 &&
-            graph.calls.some((x) => x.source === c.target && x.target === service.id)
-        )
-        .map((c) => graph.services.get(c.target)!.name)
-    : [];
-  const lines = [
-    marks?.origin?.kind === 'errors' ? 'The errors likely start here, not in a service it calls.' : '',
-    marks?.origin?.kind === 'latency' ? 'The slowdown likely starts here, not in a service it calls.' : '',
-    slowLevel(service, limits) ? `${slowerText(service.change).replace('>', 'More than ')} slower than before.` : '',
-    // A new version does not explain errors that were there before.
-    version && (service.change?.errors || slowLevel(service, limits))
-      ? `${version.text} was rolled out in this time range.`
-      : '',
-    loops.length ? `${loops.join(' and ')} and this service call each other, so problems can spread both ways.` : '',
-  ].filter(Boolean);
-  if (!lines.length && !marks?.alerts?.length) {
+  if (!alerts?.length) {
     return null;
   }
   return (
-    <div className={s.findings} style={{ borderColor: problemColor(theme, level) ?? theme.colors.border.strong }}>
-      {lines.map((x) => (
-        <div key={x}>{x}</div>
-      ))}
-      {marks?.alerts?.map((a) => (
-        <div key={a.name}>
-          <Icon name="bell" size="sm" style={{ color: problemText(theme, 3) }} /> Firing alert {a.name}
-          {a.severity && ` (${a.severity})`}
+    <div className={s.alerts}>
+      {alerts.map((a) => (
+        <div key={a.name} className={s.alert}>
+          <Icon name="bell" />
+          <span className={s.wrap}>{a.name}</span>
+          <span className={s.number}>{['firing', a.severity].filter(Boolean).join(' · ')}</span>
         </div>
       ))}
     </div>
+  );
+}
+
+/** What the panel found out about the service. */
+function Findings({ lines, level }: { lines: string[]; level: number }) {
+  const s = useStyles2(styles);
+  const theme = useTheme2();
+  if (!lines.length) {
+    return null;
+  }
+  return (
+    <ul className={s.findings} style={{ borderColor: problemColor(theme, level) ?? theme.colors.border.strong }}>
+      {lines.map((x) => (
+        <li key={x}>{x}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -275,7 +261,7 @@ const tracesUrl = (traces: Source, range: TimeRange, q: string) =>
     range.to.valueOf()
   );
 
-function TraceLinks({ all, errors }: { all: string; errors: string }) {
+function TraceLinks({ all, errors, slow }: { all: string; errors: string; slow?: string }) {
   return (
     <>
       <LinkButton size="sm" variant="secondary" icon="search" href={all} target="_blank">
@@ -284,11 +270,23 @@ function TraceLinks({ all, errors }: { all: string; errors: string }) {
       <LinkButton size="sm" variant="secondary" icon="exclamation-triangle" href={errors} target="_blank">
         Error traces
       </LinkButton>
+      {slow && (
+        <LinkButton size="sm" variant="secondary" icon="clock-nine" href={slow} target="_blank">
+          Slow traces
+        </LinkButton>
+      )}
     </>
   );
 }
 
-function ServiceTraceLinks({ service, traces, attributes, range, options }: Common & { service: Service }) {
+function ServiceTraceLinks({
+  service,
+  traces,
+  attributes,
+  range,
+  options,
+  slow,
+}: Common & { service: Service; slow?: string }) {
   const drilldown = useApp(TRACES_APP);
   if (!traces || drilldown === undefined) {
     return null;
@@ -305,7 +303,7 @@ function ServiceTraceLinks({ service, traces, attributes, range, options }: Comm
           range.to.valueOf()
         )
       : tracesUrl(traces, range, serviceQuery(service, errors, options.peerAttributes ?? [], attributes));
-  return <TraceLinks all={url(false)} errors={url(true)} />;
+  return <TraceLinks all={url(false)} errors={url(true)} slow={slow} />;
 }
 
 function LogLink({
@@ -328,7 +326,14 @@ function LogLink({
     ? logsDrilldownUrl(sub, logs.uid, found.labels, from, to)
     : exploreUrl(sub, logs, { expr: logql(found.names, found.labels), queryType: 'range' }, from, to);
   return (
-    <LinkButton size="sm" variant="secondary" icon="gf-logs" href={href} target="_blank">
+    <LinkButton
+      size="sm"
+      variant="secondary"
+      icon="gf-logs"
+      href={href}
+      target="_blank"
+      tooltip={found.empty ? 'No logs in this time range' : undefined}
+    >
       {title}
       {found.errors ? ` (${found.errors} errors)` : ''}
     </LinkButton>
@@ -400,34 +405,32 @@ function Exceptions({
   );
 }
 
-const LATENCY_NAMES = ['Callee', 'Caller'];
+const RELATION_LATENCY = ['Callee', 'Caller'];
+const SERVICE_LATENCY = ['p95', 'p50'];
 
 function Graphs({
-  source,
   range,
-  metadata,
-  matchers,
-  virtual,
+  found: { value, error },
   events,
-  service,
+  relation,
   before,
   onChangeTimeRange,
-}: Pick<Common, 'source' | 'range' | 'metadata' | 'onChangeTimeRange'> & {
-  matchers: string[];
-  virtual: boolean;
+}: Pick<Common, 'range' | 'onChangeTimeRange'> & {
+  found: ReturnType<typeof useGraphs>;
   events?: ServiceEvent[];
-  /** The service of the graphs. Without it, the graphs show a relation. */
-  service?: Service;
+  relation?: boolean;
   before?: Stats;
 }) {
   const s = useStyles2(styles);
-  const { value, error } = useGraphs(source, range, metadata, matchers, virtual, { caller: !service, service });
   const common = { range, events, onChangeTimeRange, width: SIDE_WIDTH - 34 };
   const versions = useMemo(
     () => value?.versions.map((f) => Object.values(f.fields.find((x) => x.labels)?.labels ?? {})[0] || 'No version'),
     [value]
   );
-  const latencies = useMemo(() => value && [...value.p95, ...value.callerP95], [value]);
+  const latencies = useMemo(
+    () => value && [...value.p95, ...(relation ? value.callerP95 : value.p50)],
+    [value, relation]
+  );
   return (
     <Section title="Over time">
       {error && <div className={s.sub}>{error}</div>}
@@ -455,11 +458,11 @@ function Graphs({
           )}
           <Graph
             {...common}
-            title="p95 latency"
+            title={relation ? 'p95 latency' : 'Latency'}
             unit="s"
             color="purple"
             frames={latencies}
-            names={latencies && latencies.length > 1 ? LATENCY_NAMES : undefined}
+            names={latencies && latencies.length > 1 ? (relation ? RELATION_LATENCY : SERVICE_LATENCY) : undefined}
             before={before?.p95}
             empty="No latency below the limit"
           />
@@ -488,6 +491,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+/** The text of a query can contain data, as the message of an exception. */
+const withoutQueries = (list: SlowOperation[] | undefined, assistant: ServiceMapOptions['assistant']) =>
+  assistant === 'on' ? list : list?.map((x) => ({ ...x, detail: '' }));
+
 const facts = (c: Common, own: string[], virtual: boolean, errorTraces: string): Facts => ({
   from: c.range.from.valueOf(),
   to: c.range.to.valueOf(),
@@ -504,6 +511,38 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const { matchers } = serviceSelectors(c.metadata.names, service);
   const exceptions = useExceptions(c.traces, c.range, serviceExceptions(service, c.attributes));
   const logs = useLogs(c.logs, c.range, service);
+  const virtual = service.kind !== 'service' || service.rate === null;
+  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, { service });
+  const peers = c.options.peerAttributes ?? [];
+  const isSlow = slowLevel(service, c.limits) > 1;
+  const limit = service.rate === null ? undefined : slowLimit(service, c.limits);
+  const slow = useSlow(c.traces, c.range, limit === undefined ? '' : slowCalls(service, limit, peers, c.attributes));
+  const slowUrl =
+    c.traces && limit !== undefined && service.kind !== 'client'
+      ? tracesUrl(c.traces, c.range, serviceQuery(service, false, peers, c.attributes, limit))
+      : undefined;
+  const { value: shares } = useTimeShares(
+    c.source,
+    c.range,
+    c.metadata,
+    c.graph,
+    service,
+    c.recent ?? rangeSeconds(c.range)
+  );
+  const marks = c.marks.get(service.id);
+  const found = findings(
+    service,
+    c.graph,
+    marks,
+    c.limits,
+    {
+      p95: toSeries(graphs.value?.p95 ?? [])[0],
+      p50: toSeries(graphs.value?.p50 ?? [])[0],
+      errors: toSeries(graphs.value?.errors ?? [])[0],
+      events,
+    },
+    { clock: (time) => dateTimeFormat(time, { format: 'HH:mm', timeZone: c.timeZone }), seconds: timeText }
+  );
   const failed = causes.value?.reduce((sum, x) => sum + x.rate, 0) ?? 0;
   const first = (c.options.firstLabels ?? []).map(normal);
   const order = (name: string) => (first.includes(name) ? first.indexOf(name) : first.length);
@@ -520,6 +559,37 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   };
   const callers = c.graph.calls.filter((x) => x.target === service.id);
   const callees = c.graph.calls.filter((x) => x.source === service.id);
+  // A service can be slow and fail at the same time, so both parts are always there. The larger problem is the first.
+  const slowFirst = slowLevel(service, c.limits) > errorLevel(service, c.limits);
+  const latencyDetails = (
+    <>
+      <TimeShares shares={shares} name={service.name} onSelect={(id) => c.onSelect({ service: id })} />
+      {c.traces && slowUrl && limit !== undefined && (
+        <SlowOperations
+          found={slow}
+          limit={limit}
+          traceUrl={(id) => tracesUrl(c.traces!, c.range, id)}
+          allUrl={slowUrl}
+        />
+      )}
+    </>
+  );
+  const errorDetails = (
+    <>
+      {causes.value && causes.value.length > 0 && (
+        <Section title="Top errors in this time range">
+          {causes.value.map((x) => (
+            <div key={x.text} className={s.row}>
+              <span className={s.grow}>{x.text}</span>
+              <span className={s.number}>{rateText(x.rate)}</span>
+              <span className={s.share}>{((100 * x.rate) / failed).toFixed(0)} %</span>
+            </div>
+          ))}
+        </Section>
+      )}
+      <Exceptions {...c} service={service} found={exceptions} />
+    </>
+  );
   return (
     <>
       <Header
@@ -536,14 +606,17 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
                   ...facts(
                     c,
                     matchers,
-                    service.kind !== 'service' || service.rate === null,
+                    virtual,
                     serviceQuery(service, true, c.options.peerAttributes ?? [], c.attributes)
                   ),
                   errors: causes.value,
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
+                  slowOperations: withoutQueries(slow.value, c.options.assistant),
+                  timeShares: shares,
+                  findings: found,
                   events,
-                  origin: c.marks.get(service.id)?.origin?.kind,
-                  alerts: c.marks.get(service.id)?.alerts,
+                  origin: marks?.origin?.kind,
+                  alerts: marks?.alerts,
                   labels: info?.labels,
                 })
               }
@@ -567,7 +640,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
             Focus namespace
           </Button>
         )}
-        <ServiceTraceLinks service={service} {...c} />
+        <ServiceTraceLinks service={service} {...c} slow={isSlow ? slowUrl : undefined} />
         <LogLink logs={c.logs} range={c.range} found={logs} title="Logs" />
         <CustomLinks target="service" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
       </div>
@@ -578,29 +651,14 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         }
         limits={c.limits}
       />
-      <Findings service={service} graph={c.graph} marks={c.marks.get(service.id)} limits={c.limits} />
+      <Alerts alerts={marks?.alerts} />
+      <Findings lines={found} level={levelOf(service, c.limits)} />
       <Relations title="Callees" calls={callees} side="target" {...c} />
       <Relations title="Callers" calls={callers} side="source" {...c} />
-      {causes.value && causes.value.length > 0 && (
-        <Section title="Top errors in this time range">
-          {causes.value.map((x) => (
-            <div key={x.text} className={s.row}>
-              <span className={s.grow}>{x.text}</span>
-              <span className={s.number}>{rateText(x.rate)}</span>
-              <span className={s.share}>{((100 * x.rate) / failed).toFixed(0)} %</span>
-            </div>
-          ))}
-        </Section>
-      )}
-      <Exceptions {...c} service={service} found={exceptions} />
-      <Graphs
-        {...c}
-        matchers={matchers}
-        virtual={service.kind !== 'service' || service.rate === null}
-        events={events}
-        service={service}
-        before={service.change?.earlier}
-      />
+      {slowFirst && latencyDetails}
+      {errorDetails}
+      {!slowFirst && latencyDetails}
+      <Graphs {...c} found={graphs} events={events} before={service.change?.earlier} />
       {events && events.length > 0 && (
         <Section title="Events">
           {[...events].reverse().map((e, i) => (
@@ -719,6 +777,17 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const peers = c.options.peerAttributes ?? [];
   const exceptions = useExceptions(c.traces, c.range, relationExceptions(source, target, peers, c.attributes));
   const logs = useLogs(c.logs, c.range, target);
+  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, target.kind !== 'service', { caller: true });
+  const limit = slowLimit(call, c.limits);
+  const slow = useSlow(
+    c.traces,
+    c.range,
+    limit === undefined ? '' : slowRelation(source, target, limit, peers, c.attributes)
+  );
+  const slowUrl =
+    c.traces && limit !== undefined
+      ? tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes, limit))
+      : undefined;
   const name = (x: Service) => (
     <button type="button" className={s.name} onClick={() => c.onSelect({ service: x.id })}>
       {x.name}
@@ -755,6 +824,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
                     relationQuery(source, target, true, peers, c.attributes)
                   ),
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
+                  slowOperations: withoutQueries(slow.value, c.options.assistant),
                 })
               }
             />
@@ -767,6 +837,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
           <TraceLinks
             all={tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes))}
             errors={tracesUrl(c.traces, c.range, relationQuery(source, target, true, peers, c.attributes))}
+            slow={slowLevel(call, c.limits) > 1 ? slowUrl : undefined}
           />
         )}
         <LogLink logs={c.logs} range={c.range} found={logs} title={`Logs of ${target.name}`} />
@@ -780,7 +851,15 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
         </div>
       )}
       <Exceptions {...c} service={target.kind === 'service' ? target : source} found={exceptions} />
-      <Graphs {...c} matchers={matchers} virtual={target.kind !== 'service'} before={call.change?.earlier} />
+      {c.traces && slowUrl && limit !== undefined && (
+        <SlowOperations
+          found={slow}
+          limit={limit}
+          traceUrl={(id) => tracesUrl(c.traces!, c.range, id)}
+          allUrl={slowUrl}
+        />
+      )}
+      <Graphs {...c} found={graphs} relation before={call.change?.earlier} />
     </>
   );
 }
@@ -879,9 +958,25 @@ const styles = (theme: GrafanaTheme2) => ({
     summary: { cursor: 'pointer', listStyle: 'none', fontSize: 12 },
     '&[open] .chevron': { transform: 'rotate(90deg)' },
   }),
-  findings: css({
-    margin: theme.spacing(1, 0),
+  alerts: css({
+    margin: theme.spacing(1.5, 0),
+    border: `1px solid ${theme.colors.error.border}`,
+    borderRadius: theme.shape.radius.default,
+    background: theme.colors.error.transparent,
+  }),
+  alert: css({
+    display: 'flex',
+    alignItems: 'center',
+    gap: theme.spacing(1),
     padding: theme.spacing(0.75, 1),
+    fontSize: 12,
+    fontWeight: 500,
+    color: theme.colors.error.text,
+  }),
+  findings: css({
+    margin: theme.spacing(1.5, 0),
+    padding: theme.spacing(0.75, 1, 0.75, 3),
+    li: { padding: '1px 0' },
     borderLeft: '3px solid',
     background: theme.colors.background.secondary,
     fontSize: 12,

@@ -28,6 +28,8 @@ const spans = (conditions: string[]) => `{ ${conditions.filter(Boolean).join(' &
 const CALLER = '(kind = client || kind = producer)';
 const CALLEE = '(kind = server || kind = consumer)';
 const ERROR = 'status = error';
+const duration = (seconds?: number) =>
+  seconds === undefined ? '' : `duration > ${Math.max(1, Math.round(seconds * 1e6))}us`;
 // A caller without spans does not have a span, so the span of the callee is the root of the trace.
 const ROOT = 'nestedSetParent < 0';
 
@@ -43,9 +45,10 @@ export function relationQuery(
   target: Service,
   errors: boolean,
   peerAttributes: string[],
-  attributes: Attributes
+  attributes: Attributes,
+  slower?: number
 ): string {
-  const error = errors ? ERROR : '';
+  const error = errors ? ERROR : duration(slower);
   if (source.kind === 'client') {
     return spans([...own(target, attributes), CALLEE, ROOT, error]);
   }
@@ -55,7 +58,7 @@ export function relationQuery(
   const relation = (caller: string, callee: string) =>
     `${spans([...own(source, attributes), CALLER, caller])} &> ${spans([...own(target, attributes), CALLEE, callee])}`;
   // The caller and the callee can report an error independently, for example for a timeout.
-  return errors ? `(${relation(ERROR, '')}) || (${relation('', ERROR)})` : relation('', '');
+  return errors ? `(${relation(ERROR, '')}) || (${relation('', ERROR)})` : relation('', duration(slower));
 }
 
 /**
@@ -69,12 +72,39 @@ export const anySpan = (s: Service, namespace: boolean, peerAttributes: string[]
       ? []
       : [serviceQuery(s, false, peerAttributes, attributes)];
 
-export function serviceQuery(s: Service, errors: boolean, peerAttributes: string[], attributes: Attributes): string {
-  const error = errors ? ERROR : '';
+export function serviceQuery(
+  s: Service,
+  errors: boolean,
+  peerAttributes: string[],
+  attributes: Attributes,
+  slower?: number
+): string {
+  const error = errors ? ERROR : duration(slower);
   if (s.kind === 'service') {
     return spans([...own(s, attributes), s.rate === null ? CALLER : CALLEE, error]);
   }
   return s.kind === 'client' ? spans([CALLEE, ROOT, error]) : spans([CALLER, peer(s, peerAttributes), error]);
+}
+
+const OPERATION =
+  ' | select(name, status, span.db.query.summary, span.db.query.text, span.db.statement, span.http.request.method, span.http.route)';
+
+/** The calls to a service that take longer than the limit, with the facts about the operation. */
+export const slowCalls = (s: Service, seconds: number, peerAttributes: string[], attributes: Attributes) =>
+  s.kind === 'client' ? '' : serviceQuery(s, false, peerAttributes, attributes, seconds) + OPERATION;
+
+export function slowRelation(
+  source: Service,
+  target: Service,
+  seconds: number,
+  peerAttributes: string[],
+  attributes: Attributes
+): string {
+  if (source.kind === 'client' || target.kind !== 'service') {
+    return relationQuery(source, target, false, peerAttributes, attributes, seconds) + OPERATION;
+  }
+  // This operator returns only the spans of the callee.
+  return `${spans([...own(source, attributes), CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}${OPERATION}`;
 }
 
 const EXCEPTION = 'event:name = "exception"';

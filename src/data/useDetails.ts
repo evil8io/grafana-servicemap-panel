@@ -5,9 +5,10 @@ import { Exception, groupExceptions, servicesOf } from '../model/exceptions';
 import { Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
-import { both, identitySelectors, latency, sumRate } from '../model/promql';
+import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
+import { groupSlow, SlowOperation } from '../model/slow';
 import { causeText, errorCauses, errorsByVersion } from '../model/spanMetrics';
-import { Service } from '../types';
+import { Service, ServiceGraph } from '../types';
 import { anySpan, Attributes, attributesOf } from '../model/traceql';
 import {
   errorText,
@@ -30,6 +31,8 @@ export interface Graphs {
   p95: DataFrame[];
   /** The latency that the caller measures. */
   callerP95: DataFrame[];
+  /** The median latency of a service. */
+  p50: DataFrame[];
   /** The share of errors of each version. It is empty when the service has one version. */
   versions: DataFrame[];
 }
@@ -91,6 +94,11 @@ export function useGraphs(
   if (more.caller && !virtual) {
     times.callerP95 = graphQueries(metadata, own, true).p95;
   }
+  if (more.service) {
+    const matchers = both(own, metadata.filter);
+    const window = { range: '$__rate_interval' };
+    times.p50 = latency(virtual ? 'client' : 'server', matchers, window, [], metadata.latency, 0.5);
+  }
   const byVersion =
     more.service?.kind === 'service' && metadata.spans
       ? errorsByVersion(metadata.spans, metadata.spanNames, more.service.name, more.service.identities[0].labels)
@@ -110,6 +118,7 @@ export function useGraphs(
       ...counts,
       p95: latencies.p95 ?? [],
       callerP95: latencies.callerP95 ?? [],
+      p50: latencies.p50 ?? [],
       versions: list.length > 1 ? list : [],
     };
   });
@@ -257,6 +266,74 @@ export function useExceptions(traces: Source | undefined, range: TimeRange, trac
   );
 }
 
+export function useSlow(traces: Source | undefined, range: TimeRange, traceql: string) {
+  const key = JSON.stringify(['slow', traces, traceql, range.from.valueOf(), range.to.valueOf()]);
+  return useAsync<SlowOperation[]>(key, async () =>
+    traces && traceql ? groupSlow(await searchTraces(traces, range, traceql)) : []
+  );
+}
+
+export interface TimeShare {
+  id: string;
+  name: string;
+  /** The part of the time of the service, from 0 to 1. */
+  share: number;
+  /** Seconds in each call of the service. */
+  perCall: number;
+}
+const MAX_SHARES = 8;
+
+/** The part of the time that a service waits for each callee. The services measure it at the caller. */
+export function useTimeShares(
+  source: Source,
+  range: TimeRange,
+  metadata: Metadata,
+  graph: ServiceGraph,
+  service: Service,
+  seconds: number
+) {
+  // A message broker does not answer, so the service does not wait for it.
+  const callees =
+    service.kind === 'service' && service.rate
+      ? graph.calls
+          .filter((c) => c.source === service.id && c.target !== service.id)
+          .map((c) => ({ call: c, target: graph.services.get(c.target)! }))
+          .filter(({ target }) => target.kind !== 'broker')
+          .sort((a, b) => (b.call.rate ?? 0) * (b.call.p95 ?? 0) - (a.call.rate ?? 0) * (a.call.p95 ?? 0))
+          .slice(0, MAX_SHARES)
+      : [];
+  const window = { range: `${seconds}s` };
+  const names = metadata.names;
+  const exprs: Record<string, string> = callees.length
+    ? {
+        total: timeSpent('server', identitySelectors(names, 'server', service.identities), window, metadata.latency),
+        calls: sumRate('total', identitySelectors(names, 'server', service.identities), window),
+      }
+    : {};
+  callees.forEach(({ target }, i) => {
+    const matchers = relationSelectors(names, service.identities, target.identities);
+    exprs[`callee${i}`] = timeSpent('client', matchers, window, metadata.latency);
+  });
+  const key = JSON.stringify([source, exprs, range.to.valueOf()]);
+  return useAsync<TimeShare[]>(key, async () => {
+    if (!callees.length) {
+      return [];
+    }
+    const result = await query(source, range, exprs);
+    const value = (name: string) => Number(toRows(result[name] ?? [])[0]?.value ?? 0);
+    const [total, calls] = [value('total'), value('calls')];
+    return total > 0 && calls > 0
+      ? callees
+          .map(({ target }, i) => {
+            const time = value(`callee${i}`);
+            return { id: target.id, name: target.name, share: time / total, perCall: time / calls };
+          })
+          .filter((x) => x.share >= 0.005)
+          .sort((a, b) => b.share - a.share)
+      : [];
+  });
+}
+
 export interface Logs {
   names: Names;
   /** Without the app Logs Drilldown, the link opens Explore. */
@@ -264,21 +341,30 @@ export interface Logs {
 }
 export interface ServiceLogs extends Logs {
   labels: Array<[string, string]>;
+  /** Loki does not have logs of the service in the time range. */
+  empty?: boolean;
   /** The number of log lines with the level "error" or a higher level. It is undefined when Loki did not answer. */
   errors?: number;
 }
 
-/** The value is undefined when the logs of the service are not in Loki. */
+/**
+ * The link to the logs of a service is always there, also without logs in the time range. For a database or a host without
+ * spans, the value is undefined when Loki does not have its logs.
+ */
 export function useLogs(logs: Source | undefined, range: TimeRange, service: Service): ServiceLogs | undefined {
   const key = JSON.stringify([logs, service.id, range.from.valueOf(), range.to.valueOf()]);
   const { value } = useAsync<ServiceLogs | undefined>(key, async () => {
-    if (!logs || service.kind !== 'service') {
+    if (!logs || service.kind === 'client') {
       return undefined;
     }
     const names = namesOf(await logLabelNames(logs, range));
     const labels = logLabels(names, service);
-    if (!labels || !(await hasLogs(logs, range, logql(names, labels)))) {
+    if (!labels) {
       return undefined;
+    }
+    const exists = await hasLogs(logs, range, logql(names, labels)).catch(() => true);
+    if (!exists) {
+      return service.kind === 'service' ? { names, labels, drilldown: await hasApp(LOGS_APP), empty: true } : undefined;
     }
     const errors = `sum(count_over_time(${logql(names, labels)} | detected_level=~"error|critical|fatal" [${rangeSeconds(range)}s]))`;
     const [drilldown, result] = await Promise.all([

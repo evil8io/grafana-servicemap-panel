@@ -503,6 +503,8 @@ function runCall(tr, parent, inst, call, t, depth) {
         'db.system.name': d.system,
         'db.namespace': d.ns,
         'db.operation.name': d.op,
+        'db.query.text':
+          d.op === 'INSERT' ? `INSERT INTO ${d.ns} VALUES ($1, $2, $3)` : `${d.op} * FROM ${d.ns} WHERE id = $1`,
         'server.address': d.host,
         'server.port': d.port,
         ...(failed ? { 'error.type': 'timeout' } : {}),

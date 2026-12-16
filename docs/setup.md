@@ -145,7 +145,7 @@ If the alert also has `service_namespace` or a label that you group by, that lab
 
 ## Logs
 
-- Loki needs the label `service_name`. The link is visible only if the service has logs in the time range.
+- Loki needs the label `service_name`. Databases and hosts without traces have a link only if Loki has logs for their name.
 - The number of error logs uses the detected level of Loki.
 
 ## Links to your own tools

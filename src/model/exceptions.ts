@@ -17,7 +17,9 @@ export interface TraceSearch {
   traces?: Array<{
     traceID: string;
     serviceStats?: Record<string, unknown>;
-    spanSets?: Array<{ spans?: Array<{ startTimeUnixNano: string; attributes?: Attribute[] }> }>;
+    spanSets?: Array<{
+      spans?: Array<{ name?: string; startTimeUnixNano: string; durationNanos?: string; attributes?: Attribute[] }>;
+    }>;
   }>;
 }
 

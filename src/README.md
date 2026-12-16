@@ -9,8 +9,9 @@ See which services call each other, which one is failing, and where the problem 
 ## What you can do
 
 - **Find the cause.** "Look here first" names the services where errors or slowdowns start. Click one to see it on the map, with new versions, restarts, and firing alerts.
+- **Understand your architecture.** See which services, databases, and external systems depend on each other, with live traffic on every connection.
 - **See what changed.** Services that got slower or fail more often than before stand out. Errors that are normal for a service do not.
-- **Open the details.** Click a service or a line to see its graphs, errors, exceptions with stack traces, callers, and callees.
+- **Open the details.** Click a service or a line to see its graphs, callers, callees, errors, exceptions with stack traces, slowest operations, and where the time goes.
 - **Jump to traces and logs.** Every service and every call links to the matching traces and logs.
 - **Keep large systems readable.** Group services by cluster, namespace, or any other label. Open only the groups you need.
 - **Focus.** Show one service or namespace with its callers and callees, or only the calls with problems.

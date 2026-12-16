@@ -79,11 +79,17 @@ jobs:
           ARCHIVE: ${{ steps.metadata.outputs.archive }}
           PLUGIN_ID: ${{ steps.metadata.outputs.plugin-id }}
 
+      # Docker Hub limits the pulls of the GitHub runners. This mirror of Docker Hub does not need an account.
+      - name: Use a mirror of Docker Hub
+        run: |
+          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' /etc/docker/daemon.json > daemon.json
+          sudo mv daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
+
       - name: Check plugin.json
         run: |
-          # Docker Hub sometimes rejects a pull of the runner.
-          for attempt in 1 2 3 4 5; do docker pull grafana/plugin-validator-cli && break; sleep $((attempt * 20)); done
-          docker run -v "$PWD/${ARCHIVE}:/archive.zip" grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
+          docker run --pull=always -v "$PWD/${ARCHIVE}:/archive.zip" grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
         env:
           ARCHIVE: ${{ steps.metadata.outputs.archive }}
 
@@ -141,10 +147,17 @@ jobs:
       - name: Install dev dependencies
         run: npm ci
 
+      # Docker Hub limits the pulls of the GitHub runners. This mirror of Docker Hub does not need an account.
+      - name: Use a mirror of Docker Hub
+        run: |
+          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' /etc/docker/daemon.json > daemon.json
+          sudo mv daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
+
       - name: Start Grafana
         run: |
-          # Docker Hub sometimes rejects a pull of the runner.
-          for attempt in 1 2 3 4 5; do docker compose pull && break; sleep $((attempt * 20)); done
+          docker compose pull --ignore-buildable
           ANONYMOUS_AUTH_ENABLED=false DEVELOPMENT=false GRAFANA_VERSION=${{ matrix.GRAFANA_IMAGE.VERSION }} GRAFANA_IMAGE=${{ matrix.GRAFANA_IMAGE.NAME }} docker compose up -d
 
       - name: Wait for grafana server

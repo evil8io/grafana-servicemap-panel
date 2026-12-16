@@ -62,11 +62,24 @@ const rate = (metric: string, matchers: string[], { range, offset }: Window) =>
 export const sumRate = (metric: string, matchers: string[], window: Window, by: string[] = []) =>
   `sum${by.length ? ` by (${by.join(', ')})` : ''} (${rate(`${PREFIX}_${metric}`, matchers, window)})`;
 
-export function latency(side: Side, matchers: string[], window: Window, by: string[], l: Latency): string {
+/** The seconds that all calls take together in one second. */
+export const timeSpent = (side: Side, matchers: string[], window: Window, l: Latency) =>
+  l.native
+    ? `histogram_sum(${sumRate(`${side}${l.suffix}`, matchers, window)})`
+    : sumRate(`${side}${l.suffix}_sum`, matchers, window);
+
+export function latency(
+  side: Side,
+  matchers: string[],
+  window: Window,
+  by: string[],
+  l: Latency,
+  quantile = QUANTILE
+): string {
   if (l.native) {
     const sum = sumRate(`${side}${l.suffix}`, matchers, window, by);
     // The operator removes the calls above the limit from the histogram.
-    return `histogram_quantile(${QUANTILE}, ${sum}${l.limit ? ` </ ${l.limit}` : ''})`;
+    return `histogram_quantile(${quantile}, ${sum}${l.limit ? ` </ ${l.limit}` : ''})`;
   }
   const names = [...by, 'le'];
   const metric = `${side}${l.suffix}_bucket`;
@@ -74,14 +87,14 @@ export function latency(side: Side, matchers: string[], window: Window, by: stri
   const finite = l.buckets.filter((b) => Number.isFinite(Number(b))).sort((a, b) => Number(a) - Number(b));
   const cut = finite.find((b) => Number(b) >= l.limit);
   if (!l.limit || !cut) {
-    return `histogram_quantile(${QUANTILE}, ${sumRate(metric, matchers, window, names)})`;
+    return `histogram_quantile(${quantile}, ${sumRate(metric, matchers, window, names)})`;
   }
   // This bucket becomes the last bucket, so the calls above it do not count.
   const allowed = finite.slice(0, finite.indexOf(cut) + 1);
   const only = (le: string) => matchers.map((m) => [m, le].filter(Boolean).join(', '));
   const regex = allowed.map((b) => b.replace(/[.+]/g, '\\$&')).join('|');
   const last = sumRate(metric, only(`le=${quote(cut)}`), window, names);
-  return `histogram_quantile(${QUANTILE}, ${sumRate(metric, only(`le=~${quote(regex)}`), window, names)} or label_replace(${last}, "le", "+Inf", "", ""))`;
+  return `histogram_quantile(${quantile}, ${sumRate(metric, only(`le=~${quote(regex)}`), window, names)} or label_replace(${last}, "le", "+Inf", "", ""))`;
 }
 
 export const sideLabels = (names: Names, labels: string[]) => {

@@ -1,6 +1,7 @@
 import { Call, FiringAlert, Marks, Origin, ProblemKind, Service, ServiceGraph, Stats } from '../types';
 import { ServiceEvent } from './events';
 import { Exception } from './exceptions';
+import { SlowOperation } from './slow';
 import { errorShare, Limits, severity } from './graph';
 
 /** The question and the facts for the Grafana Assistant. */
@@ -23,6 +24,9 @@ export interface Facts {
   labels?: Array<{ name: string; values: string[] }>;
   origin?: ProblemKind;
   alerts?: FiringAlert[];
+  slowOperations?: SlowOperation[];
+  timeShares?: Array<{ name: string; share: number; perCall: number }>;
+  findings?: string[];
 }
 
 const MAX_RELATIONS = 20;
@@ -101,6 +105,29 @@ const details = (f: Facts) => ({
   ...(f.events?.length ? { events: f.events.map((e) => ({ time: iso(e.time), text: e.text })) } : {}),
   ...(f.labels?.length
     ? { labels: Object.fromEntries(f.labels.filter((l) => l.values.length <= 3).map((l) => [l.name, l.values])) }
+    : {}),
+  ...(f.findings?.length ? { findingsOfThePanel: f.findings } : {}),
+  ...(f.slowOperations?.length
+    ? {
+        slowestOperationsInTheLatest100Traces: f.slowOperations.slice(0, 5).map((x) => ({
+          name: x.name,
+          ...(x.detail ? { detail: x.detail.slice(0, MAX_STACK) } : {}),
+          calls: x.count,
+          failedCalls: x.failed,
+          medianSeconds: round(x.median),
+          maxSeconds: round(x.max),
+          slowestTraceId: x.traceId,
+        })),
+      }
+    : {}),
+  ...(f.timeShares?.length
+    ? {
+        timeThatTheServiceWaitsForItsCallees: f.timeShares.map((x) => ({
+          callee: x.name,
+          percentOfTheTime: round(100 * x.share),
+          secondsInEachCall: round(x.perCall),
+        })),
+      }
     : {}),
   ...(f.alerts?.length ? { firingAlerts: f.alerts } : {}),
   ...(f.origin ? { thePanelFoundThatTheProblemStartsHere: f.origin } : {}),
