@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.6.2...v0.7.0) (2026-12-17)
+
+
+### Features
+
+* show consumers that stopped, and place databases and IP addresses in their namespace ([#39](https://github.com/evil8io/grafana-servicemap-panel/issues/39)) ([961f92c](https://github.com/evil8io/grafana-servicemap-panel/commit/961f92ce742bf4501387275d051a11eaf7a82ca3))
+
 ## [0.6.2](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.6.1...v0.6.2) (2026-12-17)
 
 
