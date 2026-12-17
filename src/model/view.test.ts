@@ -1,5 +1,5 @@
 import { Service, ServiceMapOptions } from '../types';
-import { groupExceptions } from './exceptions';
+import { groupExceptions, latestOf } from './exceptions';
 import { causeAttributes } from './spanMetrics';
 import { exploreUrl, logLabels, logql, logsDrilldownUrl, traceLogql, tracesDrilldownUrl } from './links';
 import { namesOf } from './names';
@@ -112,6 +112,10 @@ describe('links', () => {
     );
     expect(url.pathname).toBe('/grafana/explore');
     expect(JSON.parse(url.searchParams.get('panes')!).map.queries[0].query).toBe('{ a = "b" }');
+    const span = new URL(`http://x${exploreUrl('', { uid: 't', type: 'tempo' }, { query: 'abc' }, 1, 2, 'def')}`);
+    expect(JSON.parse(span.searchParams.get('panes')!).map.panelsState).toEqual({
+      trace: { spanId: 'def', expandSpan: true },
+    });
   });
 
   it('opens the logs with the labels that Loki has', () => {
@@ -189,6 +193,19 @@ describe('exceptions', () => {
     );
   });
 
+  it('finds the last span with an error, so that a link can open it', () => {
+    const text = { statusMessage: 'timeout' };
+    const spans = [
+      { ...spanOf(1, text), spanID: 'server' },
+      { ...spanOf(2, { ...text, 'error.type': 'nil' }), spanID: 'client' },
+    ];
+    expect(groupExceptions({ traces: [{ traceID: 'a', spanSets: [{ spans }] }] })).toMatchObject([
+      { type: '', traceId: 'a', trace: { id: 'a', span: 'client' } },
+    ]);
+    expect(latestOf({ traces: [{ traceID: 'a', spanSets: [{ spans }] }] })).toMatchObject({ id: 'a', span: 'client' });
+    expect(latestOf({})).toBeUndefined();
+  });
+
   it('groups messages that differ only in the values of JSON', () => {
     const message = (bidder: string) => `Cannot read {"bidder":"${bidder}","id":"a-b"} at row 1`;
     const spans = ['user-254', '', 'web'].map((x, i) => spanOf(i, { statusMessage: message(x) }));
@@ -230,12 +247,16 @@ describe('exceptions', () => {
 describe('causeQuery', () => {
   it('finds the failed requests with the labels of a row', () => {
     const cart = { name: 'cart', namespace: '', kind: 'service', identities: [] } as unknown as Service;
+    const names = namesOf(['error.type', 'http.response.status_code', 'rpc.status_code']);
     const row = { error_type: 'SqlError', http_response_status_code: '503', rpc_status_code: '', value: 1 };
-    expect(causeQuery(cart, causeAttributes(row), attributesOf([]))).toBe(
+    expect(causeQuery(cart, causeAttributes(row, names), attributesOf([]))).toBe(
       '{ resource.service.name = "cart" && (kind = server || kind = consumer) && status = error && span.error.type = "SqlError" && ' +
         '(span.http.response.status_code = 503 || span.http.response.status_code = "503") }'
     );
-    expect(causeAttributes({ value: 1 })).toEqual([]);
+    // A row without values is for the requests without these attributes.
+    expect(causeQuery(cart, causeAttributes({ value: 1 }, names), attributesOf([]))).toContain(
+      'status = error && span.error.type = nil && span.http.response.status_code = nil && span.rpc.status_code = nil }'
+    );
   });
 });
 

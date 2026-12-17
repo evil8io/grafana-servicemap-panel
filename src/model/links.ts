@@ -56,13 +56,16 @@ export function exploreUrl(
   source: { uid: string; type: string },
   query: Record<string, unknown>,
   from: number,
-  to: number
+  to: number,
+  /** The span to open in the view of a trace. */
+  spanId?: string
 ): string {
   const panes = {
     map: {
       datasource: source.uid,
       queries: [{ refId: 'A', datasource: source, ...query }],
       range: { from: String(from), to: String(to) },
+      ...(spanId ? { panelsState: { trace: { spanId, expandSpan: true } } } : {}),
     },
   };
   return `${subUrl}/explore?schemaVersion=1&panes=${encodeURIComponent(JSON.stringify(panes))}`;
