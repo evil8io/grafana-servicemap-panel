@@ -131,6 +131,9 @@ Add these dimensions to your span metrics:
 - `error.type`, `http.response.status_code`, and `rpc.grpc.status_code` for the most frequent errors
 - `service.version` for the errors by version
 - `db.system.name` and `server.address` for the logos of databases
+- `messaging.system` for message brokers, and the peer attributes if they contain the name of the broker
+
+Without `messaging.system`, a message broker shows only the messages that no consumer received. Tempo connects all other messages directly to their consumer.
 
 ## Versions, restarts, and alerts
 

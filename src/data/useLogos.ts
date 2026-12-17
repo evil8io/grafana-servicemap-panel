@@ -9,8 +9,8 @@ import { labelNames, query, Source, toRows } from './api';
 import { groupLabels, infoSelector } from './useMarks';
 import { averageSeconds, Metadata } from './useServiceMap';
 
-const ADDRESSES = ['server_address', 'db_namespace', 'db_name', 'peer_service'];
-const SYSTEMS = ['db_system_name', 'db_system', 'messaging_system'];
+const ADDRESSES = ['server_address', 'db_namespace', 'db_name', 'peer_service', 'server_service_name'];
+const SYSTEMS = ['db_system_name', 'db_system', 'messaging_system_name', 'messaging_system'];
 const NO_LOGOS: Logos = new Map();
 
 async function loadLogos(source: Source, range: TimeRange, metadata: Metadata, graph: ServiceGraph): Promise<Logos> {

@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { DataFrame, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
 import { Exception, groupExceptions, servicesOf, TraceInfo } from '../model/exceptions';
+import { brokerQueries } from '../model/brokers';
 import { Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
 import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
 import { groupSlow, SlowOperation } from '../model/slow';
 import { causeText, errorCauses, errorsByVersion } from '../model/spanMetrics';
-import { Service, ServiceGraph } from '../types';
+import { Identity, Service, ServiceGraph } from '../types';
 import { anySpan, Attributes, attributesOf } from '../model/traceql';
 import {
   errorText,
@@ -69,8 +70,28 @@ export const serviceSelectors = (names: Names, s: Service) =>
     ? { side: 'client' as const, matchers: identitySelectors(names, 'client', s.identities) }
     : { side: 'server' as const, matchers: identitySelectors(names, 'server', s.identities) };
 
+interface Queries {
+  rate: string;
+  errors: string;
+  p95?: string;
+}
+/** A message broker, with one of its producers or with all producers. */
+export interface Messages {
+  broker: Identity[];
+  producer?: Identity[];
+}
+
 /** The queries for the throughput, the error share, and the latency of a service or a relation. */
-export function graphQueries(metadata: Metadata, own: string[], virtual: boolean, interval = '$__rate_interval') {
+export function graphQueries(
+  metadata: Metadata,
+  own: string[],
+  virtual: boolean,
+  messages?: Messages,
+  interval = '$__rate_interval'
+): Queries {
+  if (messages && metadata.producers) {
+    return brokerQueries(metadata.producers, messages.broker, messages.producer, interval);
+  }
   const matchers = both(own, metadata.filter);
   const window = { range: interval };
   const total = sumRate('total', matchers, window);
@@ -88,14 +109,14 @@ export function useGraphs(
   metadata: Metadata,
   own: string[],
   virtual: boolean,
-  more: { caller?: boolean; service?: Service } = {}
+  more: { caller?: boolean; service?: Service; messages?: Messages } = {}
 ) {
-  const { p95, ...exprs } = graphQueries(metadata, own, virtual);
-  const times: Record<string, string> = { p95 };
+  const { p95, ...exprs } = graphQueries(metadata, own, virtual, more.messages);
+  const times: Record<string, string> = p95 ? { p95 } : {};
   if (more.caller && !virtual) {
-    times.callerP95 = graphQueries(metadata, own, true).p95;
+    times.callerP95 = graphQueries(metadata, own, true).p95!;
   }
-  if (more.service) {
+  if (more.service && p95) {
     const matchers = both(own, metadata.filter);
     const window = { range: '$__rate_interval' };
     times.p50 = latency(virtual ? 'client' : 'server', matchers, window, [], metadata.latency, 0.5);
@@ -111,7 +132,7 @@ export function useGraphs(
     // The other graphs are also useful when the data source does not support the latency query.
     const [counts, latencies, versions] = await Promise.all([
       query(source, range, exprs, points),
-      query(source, range, times, points).catch(none),
+      p95 ? query(source, range, times, points).catch(none) : none(),
       byVersion ? query(source, range, { versions: byVersion }, points).catch(none) : none(),
     ]);
     const list = versions.versions ?? [];

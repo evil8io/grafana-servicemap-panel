@@ -14,6 +14,7 @@ import { Button, Icon, IconButton, LinkButton, ScrollContainer, useStyles2, useT
 import { Source, toSeries } from '../data/api';
 import {
   graphQueries,
+  Messages,
   Label,
   serviceSelectors,
   useAttributes,
@@ -438,12 +439,14 @@ function Graphs({
   found: { value, error },
   events,
   relation,
+  withoutLatency,
   before,
   onChangeTimeRange,
 }: Pick<Common, 'range' | 'onChangeTimeRange'> & {
   found: ReturnType<typeof useGraphs>;
   events?: ServiceEvent[];
   relation?: boolean;
+  withoutLatency?: boolean;
   before?: Stats;
 }) {
   const s = useStyles2(styles);
@@ -481,16 +484,18 @@ function Graphs({
               empty="No calls"
             />
           )}
-          <Graph
-            {...common}
-            title={relation ? 'p95 latency' : 'Latency'}
-            unit="s"
-            color="purple"
-            frames={latencies}
-            names={latencies && latencies.length > 1 ? (relation ? RELATION_LATENCY : SERVICE_LATENCY) : undefined}
-            before={before?.p95}
-            empty="No latency below the limit"
-          />
+          {!withoutLatency && (
+            <Graph
+              {...common}
+              title={relation ? 'p95 latency' : 'Latency'}
+              unit="s"
+              color="purple"
+              frames={latencies}
+              names={latencies && latencies.length > 1 ? (relation ? RELATION_LATENCY : SERVICE_LATENCY) : undefined}
+              before={before?.p95}
+              empty="No latency below the limit"
+            />
+          )}
           <Graph
             {...common}
             title="Throughput"
@@ -524,11 +529,17 @@ const hasErrors = (s: Stats & { change?: Change; average?: Stats }, limits: Limi
 const withoutQueries = (list: SlowOperation[] | undefined, assistant: ServiceMapOptions['assistant']) =>
   assistant === 'on' ? list : list?.map((x) => ({ ...x, detail: '' }));
 
-const facts = (c: Common, own: string[], virtual: boolean, errorTraces: string): Facts => ({
+const facts = (
+  c: Common,
+  own: string[],
+  virtual: boolean,
+  errorTraces: string,
+  messages: Messages | undefined
+): Facts => ({
   from: c.range.from.valueOf(),
   to: c.range.to.valueOf(),
   recent: c.recent,
-  queries: { ...graphQueries(c.metadata, own, virtual, '5m'), ...(c.traces ? { errorTraces } : {}) },
+  queries: { ...graphQueries(c.metadata, own, virtual, messages, '5m'), ...(c.traces ? { errorTraces } : {}) },
 });
 
 function ServiceDetails({ service, ...c }: Common & { service: Service }) {
@@ -547,7 +558,8 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   );
   const logs = useLogs(c.logs, c.range, service);
   const virtual = service.kind !== 'service' || service.rate === null;
-  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, { service });
+  const messages = service.producerSpans ? { broker: service.identities } : undefined;
+  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, { service, messages });
   const peers = c.options.peerAttributes ?? [];
   const limit = service.rate === null ? undefined : slowLimit(service, c.limits);
   const slow = useSlow(
@@ -654,7 +666,8 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
                     c,
                     matchers,
                     virtual,
-                    serviceQuery(service, true, c.options.peerAttributes ?? [], c.attributes)
+                    serviceQuery(service, true, c.options.peerAttributes ?? [], c.attributes),
+                    messages
                   ),
                   errors: causes.value,
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
@@ -713,7 +726,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       {errorDetails}
       {!slowFirst && latencyDetails}
       {c.traces && service.kind !== 'client' && search.control}
-      <Graphs {...c} found={graphs} events={events} before={service.change?.earlier} />
+      <Graphs {...c} found={graphs} events={events} withoutLatency={!!messages} before={service.change?.earlier} />
       {events && events.length > 0 && (
         <Section title="Events">
           {[...events].reverse().map((e, i) => (
@@ -839,7 +852,11 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
     search.exceptions ? relationExceptions(source, target, peers, c.attributes) : ''
   );
   const logs = useLogs(c.logs, c.range, target);
-  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, target.kind !== 'service', { caller: true });
+  const messages = target.producerSpans ? { broker: target.identities, producer: source.identities } : undefined;
+  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, target.kind !== 'service', {
+    caller: true,
+    messages,
+  });
   const limit = slowLimit(call, c.limits);
   const slow = useSlow(
     c.traces,
@@ -883,7 +900,8 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
                     c,
                     matchers,
                     target.kind !== 'service',
-                    relationQuery(source, target, true, peers, c.attributes)
+                    relationQuery(source, target, true, peers, c.attributes),
+                    messages
                   ),
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
                   slowOperations: withoutQueries(slow.value, c.options.assistant),
@@ -924,7 +942,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
         />
       )}
       {c.traces && search.control}
-      <Graphs {...c} found={graphs} relation before={call.change?.earlier} />
+      <Graphs {...c} found={graphs} relation withoutLatency={!!messages} before={call.change?.earlier} />
     </>
   );
 }

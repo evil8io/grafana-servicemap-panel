@@ -135,10 +135,10 @@ export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGra
     }
     const type = text(row.connection_type);
     const kind: Kind =
-      type === 'database' || databases.has(pair(row))
-        ? 'database'
-        : type === 'messaging_system'
-          ? 'broker'
+      type === 'messaging_system'
+        ? 'broker'
+        : type === 'database' || databases.has(pair(row))
+          ? 'database'
           : 'external';
     const host = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
     if (host && kind !== 'broker') {
@@ -241,6 +241,23 @@ export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGra
   tables.total.forEach((row) => {
     lookup.set(rowKey(row, groupBy), [serviceOf(row, 'client'), serviceOf(row, 'server')]);
   });
+  // The relation to the broker and the relation to the consumer contain the same messages.
+  const producers = new Set<Service>();
+  tables.total
+    .filter((row) => row.producer_spans)
+    .forEach((row) => {
+      const [source, broker] = lookup.get(rowKey(row, groupBy))!;
+      producers.add(source);
+      broker.producerSpans = true;
+    });
+  tables.total
+    .filter((row) => row.connection_type === 'messaging_system')
+    .forEach((row) => {
+      const [source, target] = lookup.get(rowKey(row, groupBy))!;
+      if (producers.has(source) && target.kind === 'service') {
+        source.out -= Number(row.value) || 0;
+      }
+    });
   const existing = (row: Row) => lookup.get(rowKey(row, groupBy));
   add(tables.failed, existing, (s, t, value) => {
     calls.get(keyOf(s.id, t.id))!.failed += value;

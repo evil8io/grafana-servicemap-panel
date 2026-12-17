@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { dateTime, TimeRange } from '@grafana/data';
 import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, Tables, withRecent } from '../model/graph';
+import { producerQueries, Producers, producersOf, withProducers } from '../model/brokers';
 import { jobOf } from '../model/links';
 import { byJob } from '../model/marks';
 import { Names, namesOf } from '../model/names';
@@ -22,6 +23,7 @@ export interface Metadata {
   /** The matchers of the panel and the toolbar. */
   filter: string[];
   spanNames: Names;
+  producers?: Producers;
 }
 
 export const rangeSeconds = (range: TimeRange) =>
@@ -105,20 +107,22 @@ async function loadTables(
     serviceP95: latency('server', matchers, window, server, l),
     calleeP95: latency('client', matchers, window, ['server'], l),
   }).catch((e) => ({ error: errorText(e) }));
-  const [a, b] = await Promise.all([counts, latencies]);
+  // Without this result, the map shows the brokers of the service graph metrics.
+  const { producers } = metadata;
+  const messages = producers
+    ? query(source, range, producerQueries(producers, groupBy, window)).catch(() => undefined)
+    : undefined;
+  const [a, b, c] = await Promise.all([counts, latencies, messages]);
   const tables: Tables = { ...NO_TABLES, total: toRows(a.total), failed: toRows(a.failed) };
-  if ('error' in b) {
-    return { tables, notice: `The latency is not available: ${b.error}` };
+  if (!('error' in b)) {
+    tables.serverP95 = toRows(b.serverP95);
+    tables.clientP95 = toRows(b.clientP95);
+    tables.serviceP95 = toRows(b.serviceP95);
+    tables.calleeP95 = toRows(b.calleeP95);
   }
   return {
-    tables: {
-      ...tables,
-      serverP95: toRows(b.serverP95),
-      clientP95: toRows(b.clientP95),
-      serviceP95: toRows(b.serviceP95),
-      calleeP95: toRows(b.calleeP95),
-    },
-    notice: '',
+    tables: producers && c ? withProducers(tables, producers, groupBy, toRows(c.sent), toRows(c.notSent)) : tables,
+    notice: 'error' in b ? `The latency is not available: ${b.error}` : '',
   };
 }
 
@@ -207,6 +211,7 @@ export function useServiceMap(
     options.ignoreLongerThan,
     options.spanSource,
     options.spanNamespace,
+    options.peerAttributes,
     range.from.valueOf(),
     range.to.valueOf(),
     refresh,
@@ -222,12 +227,15 @@ export function useServiceMap(
       const seconds = averageSeconds(range);
       const length = rangeSeconds(range);
       const matchers = selectors(loaded.names, filters, filter);
-      const metadata: Metadata = { ...loaded, filter: matchers };
+      const producers = producersOf(loaded.spans, loaded.spanNames, options.peerAttributes ?? [], filters, filter);
+      const metadata: Metadata = { ...loaded, filter: matchers, producers };
       const load = (window: Window) => loadTables(source, range, groupBy, matchers, window, metadata);
       const before = async (period: Period) => {
         const window = { range: `${period.seconds}s`, offset: `${period.offset}s` };
-        const result = await cached(['before', source, groupBy, matchers, window, metadata.latency], range, () =>
-          load(window)
+        const result = await cached(
+          ['before', source, groupBy, matchers, producers?.matchers, window, metadata.latency],
+          range,
+          () => load(window)
         ).catch(() => undefined);
         return result?.tables.total.length
           ? { graph: buildServiceGraph(result.tables, groupBy), seconds: period.seconds }
