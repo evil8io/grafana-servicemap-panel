@@ -55,6 +55,12 @@ export const infoOf = (
   services: Object.keys(trace.serviceStats ?? {}),
 });
 
+/** The latest span in the result of a search. */
+export const latestOf = (result: TraceSearch): TraceInfo | undefined =>
+  (result.traces ?? [])
+    .flatMap((t) => (t.spanSets ?? []).flatMap((set) => (set.spans ?? []).map((span) => infoOf(t, span))))
+    .reduce<TraceInfo | undefined>((a, b) => (a && a.time >= b.time ? a : b), undefined);
+
 /** Two messages that differ only in numbers, IDs, and the text values of JSON are the same exception. */
 export const VARIABLE_TEXT = /(?<=":\s?")[^"]*|[0-9a-f]{8,}|\d+/gi;
 const same = (message: string) => message.replace(VARIABLE_TEXT, '#');

@@ -1,5 +1,5 @@
 import { Service, ServiceMapOptions } from '../types';
-import { groupExceptions } from './exceptions';
+import { groupExceptions, latestOf } from './exceptions';
 import { causeAttributes } from './spanMetrics';
 import { exploreUrl, logLabels, logql, logsDrilldownUrl, traceLogql, tracesDrilldownUrl } from './links';
 import { namesOf } from './names';
@@ -202,6 +202,8 @@ describe('exceptions', () => {
     expect(groupExceptions({ traces: [{ traceID: 'a', spanSets: [{ spans }] }] })).toMatchObject([
       { type: '', traceId: 'a', trace: { id: 'a', span: 'client' } },
     ]);
+    expect(latestOf({ traces: [{ traceID: 'a', spanSets: [{ spans }] }] })).toMatchObject({ id: 'a', span: 'client' });
+    expect(latestOf({})).toBeUndefined();
   });
 
   it('groups messages that differ only in the values of JSON', () => {
@@ -245,12 +247,16 @@ describe('exceptions', () => {
 describe('causeQuery', () => {
   it('finds the failed requests with the labels of a row', () => {
     const cart = { name: 'cart', namespace: '', kind: 'service', identities: [] } as unknown as Service;
+    const names = namesOf(['error.type', 'http.response.status_code', 'rpc.status_code']);
     const row = { error_type: 'SqlError', http_response_status_code: '503', rpc_status_code: '', value: 1 };
-    expect(causeQuery(cart, causeAttributes(row), attributesOf([]))).toBe(
+    expect(causeQuery(cart, causeAttributes(row, names), attributesOf([]))).toBe(
       '{ resource.service.name = "cart" && (kind = server || kind = consumer) && status = error && span.error.type = "SqlError" && ' +
         '(span.http.response.status_code = 503 || span.http.response.status_code = "503") }'
     );
-    expect(causeAttributes({ value: 1 })).toEqual([]);
+    // A row without values is for the requests without these attributes.
+    expect(causeQuery(cart, causeAttributes({ value: 1 }, names), attributesOf([]))).toContain(
+      'status = error && span.error.type = nil && span.http.response.status_code = nil && span.rpc.status_code = nil }'
+    );
   });
 });
 

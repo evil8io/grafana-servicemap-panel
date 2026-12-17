@@ -183,7 +183,10 @@ export function relationExceptions(
   return `((${caller} > ${spans([...callee, CALLEE, FAILURE])}) || (${caller} > ${spans([...callee, CALLEE])} >> ${spans([...callee, FAILURE])}))${FIELDS}`;
 }
 
-/** The failed requests to a service with these span attributes. A status code can be a number or a text in the traces. */
+/**
+ * The failed requests to a service with these span attributes. A status code can be a number or a text in the traces. An
+ * empty value means that the span does not have the attribute.
+ */
 export const causeQuery = (s: Service, values: Array<[string, string]>, attributes: Attributes) =>
   spans([
     ...own(s, attributes),
@@ -192,7 +195,7 @@ export const causeQuery = (s: Service, values: Array<[string, string]>, attribut
     ...values.map(([name, value]) =>
       /^\d+$/.test(value)
         ? `(span.${name} = ${value} || span.${name} = ${quote(value)})`
-        : `span.${name} = ${quote(value)}`
+        : `span.${name} = ${value ? quote(value) : 'nil'}`
     ),
   ]);
 

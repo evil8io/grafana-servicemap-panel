@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DataFrame, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
-import { Exception, groupExceptions, servicesOf, TraceInfo } from '../model/exceptions';
+import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo } from '../model/exceptions';
 import { brokerQueries } from '../model/brokers';
 import { Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
@@ -169,7 +169,11 @@ export function useCauses(source: Source, range: TimeRange, metadata: Metadata, 
   return useAsync<Cause[]>(JSON.stringify([source, expr, range.from.valueOf(), range.to.valueOf()]), async () => {
     const rows = expr ? toRows((await query(source, range, { causes: expr })).causes) : [];
     return rows
-      .map((row) => ({ text: causeText(row), attributes: causeAttributes(row), rate: Number(row.value) }))
+      .map((row) => ({
+        text: causeText(row),
+        attributes: causeAttributes(row, metadata.spanNames),
+        rate: Number(row.value),
+      }))
       .sort((a, b) => b.rate - a.rate);
   });
 }
@@ -298,6 +302,12 @@ export function useExceptions(traces: Source | undefined, range: TimeRange, trac
   return useAsync<Exception[]>(key, async () =>
     traces && traceql ? groupExceptions(await searchTraces(traces, range, traceql)) : []
   );
+}
+
+/** The latest trace that a search finds. */
+export function useLatest(traces: Source, range: TimeRange, traceql: string) {
+  const key = JSON.stringify(['latest', traces, traceql, range.from.valueOf(), range.to.valueOf()]);
+  return useAsync(key, async () => ({ trace: latestOf(await searchTraces(traces, range, traceql, 20, 1)) }));
 }
 
 export function useSlow(traces: Source | undefined, range: TimeRange, traceql: string) {

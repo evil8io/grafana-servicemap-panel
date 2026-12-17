@@ -104,8 +104,14 @@ export function causeText(row: Record<string, unknown>): string {
   return parts.join(', ') || 'No error attribute';
 }
 
-/** The span attributes of a row of errorCauses, with their values. */
-export const causeAttributes = (row: Record<string, unknown>): Array<[string, string]> =>
-  Object.entries(ERROR_LABELS).flatMap(([name, attribute]): Array<[string, string]> =>
-    row[name] ? [[attribute, String(row[name])]] : []
-  );
+/**
+ * The span attributes of a row of errorCauses, with their values. For a row without values, the list contains all
+ * attributes that the metrics have, with an empty value.
+ */
+export function causeAttributes(row: Record<string, unknown>, names: Names): Array<[string, string]> {
+  const all = Object.entries(ERROR_LABELS)
+    .filter(([name]) => names.has(name))
+    .map(([name, attribute]): [string, string] => [attribute, String(row[name] ?? '')]);
+  const found = all.filter(([, value]) => value);
+  return found.length ? found : all;
+}

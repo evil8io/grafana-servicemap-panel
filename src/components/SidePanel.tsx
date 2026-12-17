@@ -22,6 +22,7 @@ import {
 } from '@grafana/ui';
 import { Source, toSeries } from '../data/api';
 import {
+  Cause,
   graphQueries,
   FromSpans,
   fromSpans,
@@ -34,11 +35,13 @@ import {
   useExceptions,
   useGraphs,
   useInfo,
+  useLatest,
   useLogs,
   useSlow,
   useTimeShares,
 } from '../data/useDetails';
 import { averageSeconds, Metadata, rangeSeconds } from '../data/useServiceMap';
+import { TraceInfo } from '../model/exceptions';
 import { findings } from '../model/findings';
 import { Logos } from '../model/logos';
 import { SlowOperation, slowLimit } from '../model/slow';
@@ -377,6 +380,86 @@ function CallerLogs({ caller, logs, range }: { caller: Service; logs?: Source; r
 
 const MAX_CALLERS = 3;
 
+/** The links of an error. The latest trace is there only when the search found one. */
+function ErrorLinks({
+  traces,
+  logs,
+  range,
+  timeZone,
+  query,
+  trace,
+}: Pick<Common, 'logs' | 'range' | 'timeZone'> & { traces: Source; query: string; trace?: TraceInfo }) {
+  const s = useStyles2(styles);
+  return (
+    <div className={s.links}>
+      <LinkButton size="sm" variant="secondary" icon="search" href={tracesUrl(traces, range, query)} target="_blank">
+        Find traces with this error
+      </LinkButton>
+      {trace && (
+        <>
+          <LinkButton
+            size="sm"
+            variant="secondary"
+            href={tracesUrl(traces, range, trace.id, trace.span)}
+            target="_blank"
+            tooltip={dateTimeFormat(trace.time, { timeZone })}
+          >
+            Open latest trace
+          </LinkButton>
+          <TraceLogs logs={logs} range={range} trace={trace} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The search for the latest trace starts when the user opens the row. */
+function CauseDetails({
+  searchRange,
+  ...links
+}: Omit<React.ComponentProps<typeof ErrorLinks>, 'trace'> & { searchRange: TimeRange }) {
+  const s = useStyles2(styles);
+  const { value, error } = useLatest(links.traces, searchRange, links.query);
+  return (
+    <>
+      {error && <div className={s.sub}>{error}</div>}
+      {value && !value.trace && <div className={s.sub}>No trace with this error in the last minutes</div>}
+      <ErrorLinks {...links} trace={value?.trace} />
+    </>
+  );
+}
+
+/** A frequent error of a service from the span metrics. */
+function CauseRow({
+  cause,
+  share,
+  children,
+}: {
+  cause: Cause;
+  share: number;
+  /** Undefined without a data source for traces. */
+  children?: React.ReactNode;
+}) {
+  const s = useStyles2(styles);
+  const [open, setOpen] = useState(false);
+  const row = (
+    <span className={s.row}>
+      {children && <Icon name="angle-right" className="chevron" />}
+      <span className={s.wrap}>{cause.text}</span>
+      <span className={s.number}>{rateText(cause.rate)}</span>
+      <span className={s.share}>{share.toFixed(0)} %</span>
+    </span>
+  );
+  return children ? (
+    <details className={s.exception} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{row}</summary>
+      {open && children}
+    </details>
+  ) : (
+    row
+  );
+}
+
 /** The exceptions and the status messages in the spans of the latest traces. */
 function Exceptions({
   traces,
@@ -430,27 +513,14 @@ function Exceptions({
               {x.status ? 'Status message of a span, without an exception' : 'No stack trace'}
             </div>
           )}
-          <div className={s.links}>
-            <LinkButton
-              size="sm"
-              variant="secondary"
-              icon="search"
-              href={tracesUrl(traces, range, exceptionQuery(service, x, options.peerAttributes ?? [], attributes))}
-              target="_blank"
-            >
-              Find traces with this error
-            </LinkButton>
-            <LinkButton
-              size="sm"
-              variant="secondary"
-              href={tracesUrl(traces, range, x.traceId, x.trace.span)}
-              target="_blank"
-              tooltip={dateTimeFormat(x.time, { timeZone })}
-            >
-              Open latest trace
-            </LinkButton>
-            <TraceLogs logs={logs} range={range} trace={x.trace} />
-          </div>
+          <ErrorLinks
+            traces={traces}
+            logs={logs}
+            range={range}
+            timeZone={timeZone}
+            query={exceptionQuery(service, x, options.peerAttributes ?? [], attributes)}
+            trace={x.trace}
+          />
         </details>
       ))}
       {(value?.length ?? 0) > shown.length && (
@@ -668,23 +738,18 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
           }
         >
           {causes.value.map((x) => (
-            <div key={x.text} className={s.row}>
-              {c.traces && x.attributes.length ? (
-                <a
-                  href={tracesUrl(c.traces, c.range, causeQuery(service, x.attributes, c.attributes))}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={cx(s.grow, s.cause)}
-                  title={`Find traces with ${x.text}`}
-                >
-                  {x.text}
-                </a>
-              ) : (
-                <span className={s.grow}>{x.text}</span>
+            <CauseRow key={x.text} cause={x} share={(100 * x.rate) / failed}>
+              {c.traces && (
+                <CauseDetails
+                  traces={c.traces}
+                  logs={c.logs}
+                  range={c.range}
+                  searchRange={search.range}
+                  timeZone={c.timeZone}
+                  query={causeQuery(service, x.attributes, c.attributes)}
+                />
               )}
-              <span className={s.number}>{rateText(x.rate)}</span>
-              <span className={s.share}>{((100 * x.rate) / failed).toFixed(0)} %</span>
-            </div>
+            </CauseRow>
           ))}
         </Section>
       )}
@@ -1140,7 +1205,6 @@ const styles = (theme: GrafanaTheme2) => ({
     whiteSpace: 'nowrap',
   }),
   row: css({ display: 'flex', gap: theme.spacing(1), padding: '3px 0', fontSize: 12 }),
-  cause: css({ color: theme.colors.text.link, '&:hover': { textDecoration: 'underline' } }),
   grow: css({ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   exception: css({
     padding: '4px 0',
