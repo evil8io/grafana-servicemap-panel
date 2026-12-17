@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.6.0...v0.6.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* show the slowdown of a service when only its callers see errors ([#35](https://github.com/evil8io/grafana-servicemap-panel/issues/35)) ([dcab3a8](https://github.com/evil8io/grafana-servicemap-panel/commit/dcab3a8c0eb19b4f5d05d7757e5ee6b4ac2701fa))
+
 ## [0.6.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.5.0...v0.6.0) (2026-12-17)
 
 
