@@ -1,11 +1,20 @@
 import { useEffect, useState } from 'react';
 import { dateTime, TimeRange } from '@grafana/data';
-import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, Row, Tables, withRecent } from '../model/graph';
+import {
+  buildServiceGraph,
+  compareGraphs,
+  LOCATION,
+  normalOf,
+  NO_TABLES,
+  Row,
+  Tables,
+  withRecent,
+} from '../model/graph';
 import { producerQueries, Producers, producersOf, withProducers } from '../model/brokers';
-import { candidates as hostCandidates, KnownHosts, knownHosts } from '../model/hosts';
+import { candidates as hostCandidates, hostsOfJobs, hostsOfServices, KnownHosts } from '../model/hosts';
 import { jobOf } from '../model/links';
 import { byJob } from '../model/marks';
-import { Names, namesOf } from '../model/names';
+import { label, Names, namesOf } from '../model/names';
 import { addMissingConsumers, requestQueries, withRequests } from '../model/requests';
 import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
 import { candidates, metricSelector } from '../model/spanMetrics';
@@ -132,33 +141,38 @@ const quoted = (list: string[]) =>
   JSON.stringify([...new Set(list)].map((x) => x.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|'));
 
 /** The hosts on the map that are services in Kubernetes. One of the two metrics is sufficient. */
-async function loadHosts(source: Source, range: TimeRange, rows: Row[]): Promise<KnownHosts> {
+async function loadHosts(source: Source, range: TimeRange, rows: Row[], groupBy: string[]): Promise<KnownHosts[]> {
   const { services, addresses } = hostCandidates(rows);
   if (!services.length && !addresses.length) {
-    return new Map();
+    return [];
   }
+  const places = groupBy.filter((l) => LOCATION.test(l) && !l.includes('namespace'));
   const last = (selector: string) => `last_over_time(${selector}[${averageSeconds(range)}s])`;
-  const find = (expr: string) =>
-    query(source, range, { found: expr }).then(
-      ({ found }) => toRows(found),
-      () => []
-    );
+  const find = async (by: string[], selectors: string[], toHosts: (rows: Row[], location: string[]) => KnownHosts) => {
+    const names = namesOf(await labelNames(source, range, selectors[0]));
+    const location = places.filter((l) => names.has(l));
+    const labels = [...by, ...location.map((l) => label(names, l))].join(', ');
+    const { found } = await query(source, range, {
+      found: `group by (${labels}) (${selectors.map(last).join(' or ')})`,
+    });
+    return [toHosts(toRows(found), location)];
+  };
   const load = async () => {
     const names = quoted(services.map((s) => s.name));
     const namespaces = quoted(services.map((s) => s.namespace));
-    const selectors = [
-      services.length ? `kube_service_info{namespace=~${namespaces}, service=~${names}}` : '',
-      addresses.length ? `kube_service_info{cluster_ip=~${quoted(addresses)}}` : '',
-    ].filter(Boolean);
-    const [jobs, kubernetes] = await Promise.all([
-      services.length
-        ? find(`group by (job) (${last(jobSelector(services.map((s) => `${s.namespace}/${s.name}`)))})`)
-        : [],
-      find(`group by (namespace, service, cluster_ip) (${selectors.map(last).join(' or ')})`),
+    const jobs = services.map((s) => `${s.namespace}/${s.name}`);
+    const kubernetes = [
+      ...(services.length ? [`kube_service_info{namespace=~${namespaces}, service=~${names}}`] : []),
+      ...(addresses.length ? [`kube_service_info{cluster_ip=~${quoted(addresses)}}`] : []),
+    ];
+    const none = (): KnownHosts[] => [];
+    const found = await Promise.all([
+      find(['namespace', 'service', 'cluster_ip'], kubernetes, hostsOfServices).catch(none),
+      jobs.length ? find(['job'], [jobSelector(jobs)], hostsOfJobs).catch(none) : [],
     ]);
-    return knownHosts(jobs, kubernetes);
+    return found.flat();
   };
-  return cached(['hosts', source, services, addresses], range, load);
+  return cached(['hosts', source, services, addresses, places], range, load);
 }
 
 /** The length of the last part of the time range with "recent" values. A short time range does not have such a part. */
@@ -266,7 +280,7 @@ export function useServiceMap(
       const metadata: Metadata = { ...loaded, filter: matchers, producers };
       const load = async (window: Window) => {
         const { tables, notice } = await loadTables(source, range, groupBy, matchers, window, metadata);
-        const graph = buildServiceGraph(tables, groupBy, await loadHosts(source, range, tables.total));
+        const graph = buildServiceGraph(tables, groupBy, await loadHosts(source, range, tables.total, groupBy));
         const { spans, spanNames } = loaded;
         const exprs = spans && requestQueries(graph, spans, spanNames, window);
         const rows = exprs && (await query(source, range, exprs).catch(() => undefined));

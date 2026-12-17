@@ -42,40 +42,73 @@ export function candidates(rows: Row[]): { services: KubernetesHost[]; addresses
   };
 }
 
-/** The services that exist, by "namespace/name" and by their address. */
-export type KnownHosts = ReadonlyMap<string, KubernetesHost>;
-
-/** The rows of target_info have the job "namespace/name". The rows of kube_service_info have the address of the service. */
-export function knownHosts(jobs: Row[], services: Row[]): KnownHosts {
-  const known = new Map<string, KubernetesHost>();
-  const shared = new Set<string>();
-  const add = (key: string, host: KubernetesHost) => {
-    const old = known.get(key);
-    // Two clusters can use the same address for different services.
-    if (old && keyOf(old) !== keyOf(host)) {
-      shared.add(key);
-    }
-    known.set(key, host);
-  };
-  jobs.forEach((row) => {
-    const [namespace, name] = text(row.job).split('/');
-    if (name) {
-      add(`${namespace}/${name}`, { namespace, name });
-    }
-  });
-  services.forEach((row) => {
-    const host = { namespace: text(row.namespace), name: text(row.service) };
-    add(keyOf(host), host);
-    if (ADDRESS.test(text(row.cluster_ip))) {
-      add(text(row.cluster_ip), host);
-    }
-  });
-  shared.forEach((key) => known.delete(key));
-  return known;
+/** The services in one metric. The keys contain the location, because two clusters can use the same names and addresses. */
+export interface KnownHosts {
+  /** The labels with the location that exist in the metric, for example the name of the cluster. */
+  location: string[];
+  byKey: ReadonlyMap<string, KubernetesHost>;
 }
 
-export function findHost(row: Row, known: KnownHosts): (KubernetesHost & { short: boolean }) | undefined {
+const placed = (location: Array<Row[string]>, key: string) => JSON.stringify([...location.map(text), key]);
+
+function collect(location: string[], found: Array<{ row: Row; keys: string[]; host: KubernetesHost }>): KnownHosts {
+  const byKey = new Map<string, KubernetesHost>();
+  const shared = new Set<string>();
+  found.forEach(({ row, keys, host }) =>
+    keys.forEach((x) => {
+      const key = placed(
+        location.map((l) => row[l]),
+        x
+      );
+      const old = byKey.get(key);
+      // Without the location, one address can belong to different services. Then the map shows the address.
+      if (old && keyOf(old) !== keyOf(host)) {
+        shared.add(key);
+      }
+      byKey.set(key, host);
+    })
+  );
+  shared.forEach((key) => byKey.delete(key));
+  return { location, byKey };
+}
+
+/** The rows of target_info have the job "namespace/name". */
+export const hostsOfJobs = (rows: Row[], location: string[]) =>
+  collect(
+    location,
+    rows.flatMap((row) => {
+      const [namespace, name] = text(row.job).split('/');
+      return name ? [{ row, keys: [`${namespace}/${name}`], host: { namespace, name } }] : [];
+    })
+  );
+
+/** The rows of kube_service_info also have the address of the service. */
+export const hostsOfServices = (rows: Row[], location: string[]) =>
+  collect(
+    location,
+    rows.map((row) => {
+      const host = { namespace: text(row.namespace), name: text(row.service) };
+      const address = text(row.cluster_ip);
+      return { row, keys: [keyOf(host), ...(ADDRESS.test(address) ? [address] : [])], host };
+    })
+  );
+
+/** A service of the cluster of the caller. */
+export function findHost(row: Row, metrics: KnownHosts[]): (KubernetesHost & { short: boolean }) | undefined {
   const { service, address, short } = parse(row);
-  const host = known.get(address ?? (service ? keyOf(service) : ''));
+  const key = address ?? (service && keyOf(service));
+  if (!key) {
+    return undefined;
+  }
+  const host = metrics
+    .map(({ location, byKey }) =>
+      byKey.get(
+        placed(
+          location.map((l) => row[`client_${l}`]),
+          key
+        )
+      )
+    )
+    .find(Boolean);
   return host && { ...host, short: !!short };
 }

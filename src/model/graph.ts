@@ -51,7 +51,7 @@ const KIND_WORDS: Partial<Record<Kind, string>> = {
 };
 const KUBERNETES_HOST = /^([^.]+)\.([^.]+)\.svc(?:\.[^:]+)?(?::\d+)?$/;
 /** A host without spans is in the same location as its caller, but it can belong to another team. */
-const LOCATION = /cluster|cloud|region|zone|environment/;
+export const LOCATION = /cluster|cloud|region|zone|environment/;
 /** The map closes more levels of groups until it has at most this number of cards. */
 const MAX_CARDS = 80;
 
@@ -81,7 +81,7 @@ export const levelOf = (s: Changed, limits: Limits) =>
 export const hasProblem = (s: Changed, limits: Limits) => severity(s, limits) > 1 || levelOf(s, limits) > 1;
 
 /** The map puts the known hosts in their namespace. */
-export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: KnownHosts = new Map()): ServiceGraph {
+export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: KnownHosts[] = []): ServiceGraph {
   const services = new Map<string, Service>();
   const groups = new Map<string, Group>();
 

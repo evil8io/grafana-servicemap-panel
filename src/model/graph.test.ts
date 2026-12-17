@@ -14,7 +14,7 @@ import {
   toggleGroup,
   withRecent,
 } from './graph';
-import { candidates, knownHosts } from './hosts';
+import { candidates, hostsOfJobs, hostsOfServices } from './hosts';
 import { askAboutMap, askAboutService } from './explain';
 import {
   contextOf,
@@ -63,7 +63,7 @@ describe('buildServiceGraph', () => {
     const graph = buildServiceGraph(
       tables(total),
       ['cluster', 'service_namespace'],
-      knownHosts([{ job: 'shop/postgres' }], [])
+      [hostsOfJobs([{ job: 'shop/postgres' }], [])]
     );
     const found = [...graph.services.values()].filter((s) => s.name === 'postgres');
     const titles = (s: (typeof found)[0]) => s.path.map((id) => graph.groups.get(id)!.title);
@@ -154,12 +154,34 @@ describe('buildServiceGraph', () => {
     });
     const service = (name: string, ip: string) => ({ namespace: 'data', service: name, cluster_ip: ip });
     // Two clusters use the second address for different services.
-    const hosts = knownHosts([], [service('mongodb', '10.0.0.7'), service('a', '10.0.0.8'), service('b', '10.0.0.8')]);
+    const rows = [service('mongodb', '10.0.0.7'), service('a', '10.0.0.8'), service('b', '10.0.0.8')];
+    const hosts = [hostsOfServices(rows, [])];
     const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
     expect([...graph.services.values()].filter((s) => s.kind !== 'service').map((s) => [s.name, s.rate])).toEqual([
       ['mongodb', 7],
       ['10.0.0.8', 1],
       ['github.com', 1],
+    ]);
+  });
+
+  it('finds the service of an address in the cluster of the caller', () => {
+    const type = { connection_type: 'database' };
+    const total = ['eu', 'us', 'asia'].map((cluster) =>
+      row('shop/cart', '10.0.0.7', 1, { ...type, client_cluster: cluster })
+    );
+    const service = (cluster: string, namespace: string, name: string) => ({
+      cluster,
+      namespace,
+      service: name,
+      cluster_ip: '10.0.0.7',
+    });
+    const hosts = [hostsOfServices([service('eu', 'data', 'mongodb'), service('us', 'cache', 'redis')], ['cluster'])];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
+    const found = [...graph.services.values()].filter((s) => s.kind === 'database');
+    expect(found.map((s) => [s.name, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
+      ['mongodb', 'eu', 'data'],
+      ['redis', 'us', 'cache'],
+      ['10.0.0.7', 'Databases'],
     ]);
   });
 
@@ -172,7 +194,7 @@ describe('buildServiceGraph', () => {
     const graph = buildServiceGraph(
       tables(total),
       ['cluster', 'service_namespace'],
-      knownHosts([{ job: 'shop/nats' }], [])
+      [hostsOfJobs([{ job: 'shop/nats' }], [])]
     );
     const found = [...graph.services.values()].filter((s) => s.name === 'nats');
     expect(found.map((s) => [s.kind, s.rate, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
