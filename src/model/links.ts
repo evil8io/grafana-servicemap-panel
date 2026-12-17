@@ -35,6 +35,9 @@ export function logsDrilldownUrl(
   return `${subUrl}/a/${LOGS_APP}/explore/service/${service}/logs?${params}`;
 }
 
+/** The parsers of Logs Drilldown for logs that can be JSON or logfmt. Explore then shows the fields of each line. */
+export const PARSED = ' | json | logfmt | drop __error__, __error_details__';
+
 export const logql = (names: Names, labels: Array<[string, string]>) =>
   `{${labels.map(([name, value]) => `${label(names, name)}=${JSON.stringify(value)}`).join(', ')}}`;
 
@@ -47,7 +50,8 @@ export function traceLogql(names: Names, services: string[], traceId: string): s
   return (
     `{${label(names, 'service_name')}=~${JSON.stringify(regex)}}` +
     ` | label_format log_line_contains_trace_id=\`{{ contains "${traceId}" __line__ }}\`` +
-    ` | log_line_contains_trace_id="true" or trace_id="${traceId.padStart(32, '0')}"`
+    ` | log_line_contains_trace_id="true" or trace_id="${traceId.padStart(32, '0')}"` +
+    PARSED
   );
 }
 

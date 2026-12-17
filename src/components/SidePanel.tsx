@@ -62,7 +62,7 @@ import {
   slowRelation,
   withoutSplitNames,
 } from '../model/traceql';
-import { exploreUrl, jobOf, logql, logsDrilldownUrl, TRACES_APP, tracesDrilldownUrl } from '../model/links';
+import { exploreUrl, jobOf, logql, logsDrilldownUrl, PARSED, TRACES_APP, tracesDrilldownUrl } from '../model/links';
 import { Call, Change, EdgeData, Marks, Selection, Service, ServiceGraph, ServiceMapOptions, Stats } from '../types';
 import { ICONS } from './Elements';
 import { ExplainButton } from './ExplainButton';
@@ -356,7 +356,7 @@ function LogLink({
   const [from, to] = [range.from.valueOf(), range.to.valueOf()];
   const href = found.drilldown
     ? logsDrilldownUrl(sub, logs.uid, found.labels, from, to)
-    : exploreUrl(sub, logs, { expr: logql(found.names, found.labels), queryType: 'range' }, from, to);
+    : exploreUrl(sub, logs, { expr: logql(found.names, found.labels) + PARSED, queryType: 'range' }, from, to);
   return (
     <LinkButton
       size="sm"
