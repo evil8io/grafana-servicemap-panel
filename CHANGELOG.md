@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.4.0...v0.5.0) (2026-12-17)
+
+
+### Features
+
+* mark a service with few requests when most of them fail ([#30](https://github.com/evil8io/grafana-servicemap-panel/issues/30)) ([17f053b](https://github.com/evil8io/grafana-servicemap-panel/commit/17f053b8159706a7e64f7149a22e8fd53b25e0ce))
+* open trace links at the span with the error and give the top errors a menu ([#29](https://github.com/evil8io/grafana-servicemap-panel/issues/29)) ([70d4236](https://github.com/evil8io/grafana-servicemap-panel/commit/70d4236fda5207e2815f284c8895ef30cc66618b))
+* show error messages of failed spans and link the top errors to their traces ([#27](https://github.com/evil8io/grafana-servicemap-panel/issues/27)) ([df015df](https://github.com/evil8io/grafana-servicemap-panel/commit/df015df3c864e52c42af93249f9860f0a93fd8b2))
+* show which caller of a database has the problem ([#28](https://github.com/evil8io/grafana-servicemap-panel/issues/28)) ([07d403d](https://github.com/evil8io/grafana-servicemap-panel/commit/07d403d90021bac3f073d1f964ece41bb5b1964b))
+
+
+### Bug Fixes
+
+* find the traces of a database that has an IP address as its name ([#31](https://github.com/evil8io/grafana-servicemap-panel/issues/31)) ([5227da5](https://github.com/evil8io/grafana-servicemap-panel/commit/5227da5af0821f30953e43cb323a2e1031944dfa))
+
+
+### Miscellaneous Chores
+
+* **deps:** replace actions/attest-build-provenance action with actions/attest v4.2.2 ([#21](https://github.com/evil8io/grafana-servicemap-panel/issues/21)) ([a3385c0](https://github.com/evil8io/grafana-servicemap-panel/commit/a3385c02929e86a51e1cae64064a45eed27c6bb3))
+
 ## [0.4.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.3.1...v0.4.0) (2026-12-17)
 
 
