@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.3](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.2...v0.7.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* find the related services of a consumer that stopped ([#45](https://github.com/evil8io/grafana-servicemap-panel/issues/45)) ([a327bee](https://github.com/evil8io/grafana-servicemap-panel/commit/a327bee0f4eb642b9d6817f4de442f827c38e66c))
+
 ## [0.7.2](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.1...v0.7.2) (2026-12-17)
 
 
