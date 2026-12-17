@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.1...v0.7.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* find a consumer that stopped in the last 24 hours with each time range ([#43](https://github.com/evil8io/grafana-servicemap-panel/issues/43)) ([e2e5d81](https://github.com/evil8io/grafana-servicemap-panel/commit/e2e5d8138bed05ae9ac5118e0a5cbcf64a928bac))
+
 ## [0.7.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.0...v0.7.1) (2026-12-17)
 
 
