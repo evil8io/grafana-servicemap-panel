@@ -82,8 +82,9 @@ export const hasProblem = (s: Changed, limits: Limits) => severity(s, limits) > 
 const SHORT_HOST = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 const shortHost = (row: Row) => {
   const namespace = text(row.client_service_namespace);
-  const isShort = row.connection_type !== 'messaging_system' && SHORT_HOST.test(text(row.server));
-  return isShort && namespace && !text(row.server_service_namespace) ? `${namespace}/${row.server}` : undefined;
+  return SHORT_HOST.test(text(row.server)) && namespace && !text(row.server_service_namespace)
+    ? `${namespace}/${row.server}`
+    : undefined;
 };
 /**
  * The hosts with a short name, as "namespace of the caller/name". In Kubernetes, such a name belongs to a service in the
@@ -168,12 +169,12 @@ export function buildServiceGraph(
         ...known,
         namespace: callerNamespace,
         labels: own,
-        kind: kind === 'database' ? kind : ('host' as Kind),
+        kind: kind === 'external' ? ('host' as Kind) : kind,
         callerNamespace,
       };
     }
     const host = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
-    if (host && kind !== 'broker') {
+    if (host) {
       // The DNS name of a Kubernetes Service contains the namespace.
       const own = labels.map(({ label }) => ({
         label,
@@ -184,7 +185,7 @@ export function buildServiceGraph(
         name: host[1],
         namespace: host[2],
         labels: own,
-        kind: kind === 'database' ? kind : ('host' as Kind),
+        kind: kind === 'external' ? ('host' as Kind) : kind,
       };
     }
     return { ...known, kind };
@@ -221,8 +222,9 @@ export function buildServiceGraph(
         groups.get(service.path[service.path.length - 1])!.services.push(id);
       }
     }
-    if (service.kind === 'host' && d.kind === 'service') {
-      service.kind = 'service';
+    // A broker can also have spans of its own, for example from eBPF. The messages are more important than these requests.
+    if ((service.kind === 'host' && d.kind === 'service') || (service.kind === 'service' && d.kind === 'broker')) {
+      service.kind = d.kind;
     }
     const identity = JSON.stringify(d.identity);
     if (!service.identities.some((i) => JSON.stringify(i) === identity)) {
