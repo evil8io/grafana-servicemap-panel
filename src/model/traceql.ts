@@ -24,6 +24,9 @@ function own(s: Service, attributes: Attributes, namespace = false): string[] {
   ];
 }
 
+/** Without this hint, Tempo returns the first traces that it finds, which are often not the latest. */
+export const latest = (query: string) => `${query} with (most_recent=true)`;
+
 /** The size of the buffer in the parser of Tempo. */
 const BUFFER = 1024;
 

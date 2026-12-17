@@ -61,6 +61,7 @@ import {
   slowCalls,
   slowRelation,
   withoutSplitNames,
+  latest,
 } from '../model/traceql';
 import { exploreUrl, jobOf, logql, logsDrilldownUrl, PARSED, TRACES_APP, tracesDrilldownUrl } from '../model/links';
 import { Call, Change, EdgeData, Marks, Selection, Service, ServiceGraph, ServiceMapOptions, Stats } from '../types';
@@ -287,7 +288,13 @@ const tracesUrl = (traces: Source, range: TimeRange, q: string, spanId?: string)
   exploreUrl(
     config.appSubUrl ?? '',
     traces,
-    { queryType: 'traceql', query: withoutSplitNames(q), limit: 50, tableType: 'traces' },
+    // The ID of a trace is not a search.
+    {
+      queryType: 'traceql',
+      query: withoutSplitNames(q.startsWith('{') ? latest(q) : q),
+      limit: 50,
+      tableType: 'traces',
+    },
     range.from.valueOf(),
     range.to.valueOf(),
     spanId
