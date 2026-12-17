@@ -572,6 +572,28 @@ describe('scope', () => {
     ]);
   });
 
+  it('removes the hosts that are not in the same traces', () => {
+    const virtual = { connection_type: 'virtual_node' };
+    const shared = build([
+      row('a/grafana', 'a/gateway', 1),
+      row('a/gateway', 'profiles.example.com', 1, virtual),
+      row('a/gateway', 'shop.example.com', 1, virtual),
+      row('a/gateway', '10.0.0.9', 1, { connection_type: 'database' }),
+      row('a/grafana', 'mail.example.com', 1, virtual),
+    ]);
+    const focus = [named(shared, 'grafana').id];
+    const left = (hosts?: Set<string>) =>
+      names(focusOn(inTraces(shared, focus, new Set(['grafana', 'gateway']), hosts), focus, 0));
+    expect(left(new Set(['profiles.example.com']))).toEqual([
+      '10.0.0.9',
+      'gateway',
+      'grafana',
+      'mail.example.com',
+      'profiles.example.com',
+    ]);
+    expect(left()).toContain('shop.example.com');
+  });
+
   it('gives the Assistant the deepest services with errors', () => {
     const total = [row('a/web', 'a/api', 10), row('a/api', 'a/db-proxy', 10), row('a/api', 'a/cache', 10)];
     const failed = [row('a/web', 'a/api', 2), row('a/api', 'a/db-proxy', 3)];

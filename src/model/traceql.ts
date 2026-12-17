@@ -107,6 +107,16 @@ export const anySpan = (s: Service, namespace: boolean, peerAttributes: string[]
       ? []
       : [serviceQuery(s, false, peerAttributes, attributes)];
 
+/**
+ * The hosts without spans in the traces that the search finds. It reads all traces, because the latest traces do not
+ * contain a rare host.
+ */
+export function hostsInTraces(search: string, peerAttributes: string[]): string {
+  const names = peerAttributes.map((a) => `span.${a}`);
+  const named = names.map((a) => `${a} != nil`).join(' || ');
+  return `${search} && { (kind = client || kind = producer) && (${named}) } | rate() by (${names.join(', ')})`;
+}
+
 export function serviceQuery(
   s: Service,
   errors: boolean,

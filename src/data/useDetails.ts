@@ -10,7 +10,7 @@ import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent
 import { groupSlow, SlowOperation } from '../model/slow';
 import { causeAttributes, causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
 import { Identity, Service, ServiceGraph } from '../types';
-import { anySpan, Attributes, attributesOf, proxyQueries } from '../model/traceql';
+import { anySpan, Attributes, attributesOf, hostsInTraces, proxyQueries } from '../model/traceql';
 import {
   errorText,
   hasApp,
@@ -514,9 +514,21 @@ export function useSameTraces(
   const q = queries.join();
   const key = JSON.stringify([traces, q, range.from.valueOf(), range.to.valueOf()]);
   const { key: done, value } = useAsync(key, async () => {
-    const results = await Promise.all(queries.map((query) => searchTraces(traces!, searchRange(range), query, 300, 1)));
-    return { q, names: servicesOf({ traces: results.flatMap((r) => r.traces ?? []) }) };
+    const last = searchRange(range);
+    const [results, rates] = await Promise.all([
+      Promise.all(queries.map((query) => searchTraces(traces!, last, query, 300, 1))),
+      // Without TraceQL metrics, the hosts without spans stay on the map.
+      peers.length
+        ? Promise.all(queries.map((query) => traceRates(traces!, last, hostsInTraces(query, peers)))).catch(
+            () => undefined
+          )
+        : undefined,
+    ]);
+    const hosts =
+      rates && new Set(rates.flat().flatMap(({ value, ...row }) => Object.values(row).map((x) => String(x ?? ''))));
+    return { q, names: servicesOf({ traces: results.flatMap((r) => r.traces ?? []) }), hosts };
   });
   // After a refresh, the services of the previous search stay until the new search is done.
-  return { searching: !!q && done !== key && value?.q !== q, names: value?.q === q ? value.names : undefined };
+  const found = value?.q === q ? value : undefined;
+  return { searching: !!q && done !== key && !found, names: found?.names, hosts: found?.hosts };
 }

@@ -177,7 +177,7 @@ function ServiceMap({
   const steps = focus?.steps;
   const focusNamespace = !!focus?.namespace;
   // The direct callers and callees are always related, so they do not need the traces.
-  const { searching, names } = useSameTraces(
+  const { searching, names, hosts } = useSameTraces(
     traces,
     timeRange,
     options.peerAttributes ?? [],
@@ -202,9 +202,9 @@ function ServiceMap({
     }
     const distance = searching ? 1 : (steps ?? 1);
     const all = focusOn(graph, focused, distance, focusDirection);
-    const related = names ? focusOn(inTraces(graph, focused, names), focused, distance, focusDirection) : all;
+    const related = names ? focusOn(inTraces(graph, focused, names, hosts), focused, distance, focusDirection) : all;
     return { graph: related, hidden: all.services.size - related.services.size };
-  }, [graph, focused, hasFocus, steps, focusDirection, searching, names]);
+  }, [graph, focused, hasFocus, steps, focusDirection, searching, names, hosts]);
   // The search narrows the map only with "Only matches". A change of the text then also changes the map.
   const only = view.searchOnly ? view.search : '';
   const selectedClient = selected && ('service' in selected ? selected.service : selected.source);
