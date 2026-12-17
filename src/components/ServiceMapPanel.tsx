@@ -177,13 +177,17 @@ function ServiceMap({
   const steps = focus?.steps;
   const focusNamespace = !!focus?.namespace;
   // The direct callers and callees are always related, so they do not need the traces.
+  const lastMessages = graph?.calls
+    .filter((c) => c.stopped && c.target === center?.id)
+    .flatMap((c) => c.usual?.last ?? []);
   const { searching, names, hosts } = useSameTraces(
     traces,
     timeRange,
     options.peerAttributes ?? [],
     steps !== 1 && !focus?.mixed,
     !!focus?.namespace,
-    center
+    center,
+    lastMessages?.length ? Math.max(...lastMessages) : undefined
   );
   const hasFocus = !!focus;
   const focusDirection = focus?.direction;
