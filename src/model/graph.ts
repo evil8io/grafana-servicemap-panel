@@ -385,12 +385,20 @@ export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }
   };
 }
 
+/** A service with few requests has a problem when at least this share and this number of its requests fail. */
+const BROKEN_SHARE = 50;
+const BROKEN_FAILED = 20;
+
 /**
- * Marks the services with fewer requests per second than the limit, in the last minutes or on average. A relation follows
- * the callee, because a service can have many callers with a few calls each.
+ * Marks the services with fewer requests per second than the limit, in the last minutes or on average. A service where
+ * most requests fail is not quiet. A relation follows the callee, because a service can have many callers with a few
+ * calls each. The values of the graph are from "seconds" seconds.
  */
-export function markQuiet(graph: ServiceGraph, minRate: number): ServiceGraph {
-  const isQuiet = (s: Service) => s.rate !== null && Math.min(s.rate, s.average?.rate ?? s.rate) < minRate;
+export function markQuiet(graph: ServiceGraph, minRate: number, seconds: number): ServiceGraph {
+  const isBroken = (s: Service) =>
+    (errorShare(s) ?? 0) >= BROKEN_SHARE && Math.round(s.failed * seconds) >= BROKEN_FAILED;
+  const isQuiet = (s: Service) =>
+    s.rate !== null && Math.min(s.rate, s.average?.rate ?? s.rate) < minRate && !isBroken(s);
   if (!minRate) {
     return graph;
   }

@@ -131,6 +131,8 @@ function ServiceMap({
   } = useServiceMap(source, options, query, filter, timeRange, refresh);
 
   const minRate = options.minRate ?? 1;
+  const recent = view.values === 'recent' ? recentSeconds(timeRange) : undefined;
+  const seconds = recent ?? averageSeconds(timeRange);
 
   const limits = useMemo(
     () => ({
@@ -150,8 +152,8 @@ function ServiceMap({
   const loadedGroups = useMemo<string[]>(() => (scope ? JSON.parse(scope)[0] : []), [scope]);
   const relations = useProxyRelations(traces, timeRange, loadedGroups, center);
   const graph = useMemo(
-    () => loaded && markQuiet(addRelations(loaded, relations.total, relations.failed, loadedGroups), minRate),
-    [loaded, relations, loadedGroups, minRate]
+    () => loaded && markQuiet(addRelations(loaded, relations.total, relations.failed, loadedGroups), minRate, seconds),
+    [loaded, relations, loadedGroups, minRate, seconds]
   );
   const focusOptions = useMemo(
     () => (graph && focus ? focusChoices(graph, !!focus.namespace, center) : []),
@@ -314,7 +316,7 @@ function ServiceMap({
   const total = (graph?.services.size ?? 0) - removed;
   const status = [
     count === total ? `${total} services` : `${count} of ${total} services`,
-    view.values === 'recent' && recentSeconds(timeRange)
+    recent
       ? 'last 5 minutes'
       : averageSeconds(timeRange) < rangeSeconds(timeRange)
         ? 'average of the last hour'
@@ -371,7 +373,7 @@ function ServiceMap({
                     {
                       from: timeRange.from.valueOf(),
                       to: timeRange.to.valueOf(),
-                      recent: view.values === 'recent' ? recentSeconds(timeRange) : undefined,
+                      recent,
                     },
                     origins,
                     marks,
@@ -471,7 +473,7 @@ function ServiceMap({
             replaceVariables={replaceVariables}
             marks={marks}
             logos={logos}
-            recent={view.values === 'recent' ? recentSeconds(timeRange) : undefined}
+            recent={recent}
             onChangeTimeRange={onChangeTimeRange}
             onSelect={select}
             onFocus={(target, namespace) =>

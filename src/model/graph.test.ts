@@ -251,11 +251,23 @@ describe('problemOrigins', () => {
     const total = [...Array(20).keys()].map((x) => row(`a/web${x}`, 'a/busy', 0.06));
     total.push(row('a/web0', 'a/rare', 0.05));
     const graph = build(total, { failed: total });
-    const names = (rate: number) => problemOrigins(markQuiet(graph, rate), limits).map((o) => o.service.name);
+    const names = (rate: number) => problemOrigins(markQuiet(graph, rate, 300), limits).map((o) => o.service.name);
     expect(names(0)).toEqual(['busy', 'rare']);
     // The callers of "busy" have few calls each, but the service has many.
     expect(names(0.1)).toEqual(['busy']);
-    expect(levelOf(named(markQuiet(graph, 0.1), 'rare'), limits)).toBe(1);
+    expect(levelOf(named(markQuiet(graph, 0.1, 300), 'rare'), limits)).toBe(1);
+  });
+
+  it('marks a service with few requests when most of them fail', () => {
+    const total = [row('a/web', 'a/worker', 0.9)];
+    const level = (failed: number, seconds = 300) => {
+      const graph = build(total, { failed: [{ ...total[0], value: failed }] });
+      return levelOf(named(markQuiet(graph, 1, seconds), 'worker'), limits);
+    };
+    expect(level(0.9)).toBe(3);
+    expect(level(0.3)).toBe(1);
+    // In a short time, only a few requests failed.
+    expect(level(0.9, 15)).toBe(1);
   });
 
   it('does not mix critical problems with warnings', () => {
