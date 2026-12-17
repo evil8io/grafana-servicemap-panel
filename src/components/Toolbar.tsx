@@ -37,6 +37,9 @@ interface Props {
   /** The names in the metrics, by their normal form. */
   labels: Map<string, string>;
   focusName?: string;
+  /** The service in the focus and the other services, or one service of each namespace. */
+  focusId?: string;
+  focusOptions: Array<{ value: string; label: string; description?: string }>;
   /** The number of services near the focus that are not in the same traces. It is undefined without a search in the traces. */
   hidden?: number;
   /** The number of services that match the search. */
@@ -58,6 +61,8 @@ export function Toolbar({
   view,
   labels,
   focusName,
+  focusId,
+  focusOptions,
   hidden,
   found,
   explain,
@@ -186,7 +191,18 @@ export function Toolbar({
       </Button>
       {focus && (
         <span className={s.chip}>
-          Focus{focus.namespace ? ' on namespace' : ''}: {focusName ?? 'service without calls'}
+          Focus{focus.namespace ? ' on namespace' : ''}
+          <Combobox
+            width={28}
+            aria-label={focus.namespace ? 'Namespace in the focus' : 'Service in the focus'}
+            placeholder={focusName ?? 'Select a service'}
+            options={focusOptions}
+            value={focusId ?? null}
+            onChange={(o) => {
+              const { job, mixed, ...rest } = focus;
+              onChange({ focus: { ...rest, id: o.value } });
+            }}
+          />
           <Combobox
             width={24}
             aria-label="Direction of the focus"

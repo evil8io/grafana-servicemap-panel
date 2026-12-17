@@ -337,7 +337,9 @@ export function withRecent(average: ServiceGraph, recent: ServiceGraph): Service
     ...average,
     services: new Map(
       [...average.services].map(([id, s]) => {
-        const r = recent.services.get(id);
+        const own = recent.services.get(id);
+        // With requests in the span metrics, a service without a value did not get requests in the last minutes.
+        const r = own?.rate === null && s.rate !== null ? { ...own, rate: 0 } : own;
         return [id, { ...s, ...(r ? statsOf(r) : none(s)), out: r?.out ?? 0, average: statsOf(s) }];
       })
     ),

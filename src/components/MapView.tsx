@@ -65,6 +65,8 @@ interface Props {
   logos: Logos;
   /** The text about the number of services and the time of the values. */
   status: React.ReactNode;
+  /** The name of a service in the focus that is not on the map. */
+  missing?: string;
   /** Removes the search, the filters, and the focus. It is undefined without them. */
   onReset?: () => void;
   search: string;
@@ -91,6 +93,7 @@ export function MapView(props: Props) {
     focused,
     logos,
     status,
+    missing,
     onReset,
     search,
     searchOnly,
@@ -476,10 +479,16 @@ export function MapView(props: Props) {
       {empty && (
         <div className={cx(s.center, s.empty)}>
           <div>
-            <p>{onReset ? 'No service matches the filters in the time range.' : 'No calls in the time range.'}</p>
+            <p>
+              {missing
+                ? `${missing} is not on the map. It does not have calls in the time range, or its callers use another name for it.`
+                : onReset
+                  ? 'No service matches the filters in the time range.'
+                  : 'No calls in the time range.'}
+            </p>
             {onReset && (
               <Button variant="secondary" icon="times" onClick={onReset}>
-                Remove filters
+                {missing ? 'Show all services' : 'Remove filters'}
               </Button>
             )}
           </div>

@@ -5,6 +5,7 @@ import { producerQueries, Producers, producersOf, withProducers } from '../model
 import { jobOf } from '../model/links';
 import { byJob } from '../model/marks';
 import { Names, namesOf } from '../model/names';
+import { requestQueries, withRequests } from '../model/requests';
 import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
 import { candidates, metricSelector } from '../model/spanMetrics';
 import { Compare, Focus, ServiceGraph, ServiceMapOptions, View } from '../types';
@@ -229,7 +230,17 @@ export function useServiceMap(
       const matchers = selectors(loaded.names, filters, filter);
       const producers = producersOf(loaded.spans, loaded.spanNames, options.peerAttributes ?? [], filters, filter);
       const metadata: Metadata = { ...loaded, filter: matchers, producers };
-      const load = (window: Window) => loadTables(source, range, groupBy, matchers, window, metadata);
+      const load = async (window: Window) => {
+        const { tables, notice } = await loadTables(source, range, groupBy, matchers, window, metadata);
+        const graph = buildServiceGraph(tables, groupBy);
+        const { spans, spanNames } = loaded;
+        const exprs = spans && requestQueries(graph, spans, spanNames, window);
+        const rows = exprs && (await query(source, range, exprs).catch(() => undefined));
+        return {
+          graph: rows ? withRequests(graph, spanNames, toRows(rows.requests), toRows(rows.failedRequests)) : graph,
+          notice,
+        };
+      };
       const before = async (period: Period) => {
         const window = { range: `${period.seconds}s`, offset: `${period.offset}s` };
         const result = await cached(
@@ -237,9 +248,7 @@ export function useServiceMap(
           range,
           () => load(window)
         ).catch(() => undefined);
-        return result?.tables.total.length
-          ? { graph: buildServiceGraph(result.tables, groupBy), seconds: period.seconds }
-          : undefined;
+        return result?.graph.calls.length ? { graph: result.graph, seconds: period.seconds } : undefined;
       };
       const last = values === 'recent' ? recentSeconds(range) : undefined;
       const previous: Period = { seconds, offset: length };
@@ -258,8 +267,7 @@ export function useServiceMap(
         last ? load({ range: `${last}s` }).catch(() => undefined) : undefined,
         ...fixed[compare].map(before),
       ]);
-      const average = buildServiceGraph(a.tables, groupBy);
-      const graph = recent ? withRecent(average, buildServiceGraph(recent.tables, groupBy)) : average;
+      const graph = recent ? withRecent(a.graph, recent.graph) : a.graph;
       let periods = earlier;
       let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
       let noVersion = false;

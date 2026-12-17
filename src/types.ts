@@ -131,6 +131,8 @@ export interface Service extends Stats {
   identities: Identity[];
   /** The values of this message broker are from the spans of the producers. They do not contain a latency. */
   producerSpans?: boolean;
+  /** The requests are from the span metrics, because the service graph metrics do not contain a caller. */
+  requestSpans?: boolean;
   change?: Change;
   /** The complete time range, when the other values are from the last minutes. */
   average?: Stats;
@@ -141,6 +143,8 @@ export interface Call extends Stats {
   target: string;
   /** The latency that the caller measures. */
   callerP95: number | null;
+  /** The relation is from the traces, because the caller does not create client spans. */
+  fromTraces?: boolean;
   change?: Change;
   average?: Stats;
 }

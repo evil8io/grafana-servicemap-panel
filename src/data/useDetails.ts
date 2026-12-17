@@ -8,9 +8,9 @@ import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
 import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
 import { groupSlow, SlowOperation } from '../model/slow';
-import { causeText, errorCauses, errorsByVersion } from '../model/spanMetrics';
+import { causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
 import { Identity, Service, ServiceGraph } from '../types';
-import { anySpan, Attributes, attributesOf } from '../model/traceql';
+import { anySpan, Attributes, attributesOf, proxyQueries } from '../model/traceql';
 import {
   errorText,
   hasApp,
@@ -23,6 +23,7 @@ import {
   Source,
   toRows,
   toSeries,
+  traceRates,
 } from './api';
 import { averageSeconds, Metadata, rangeSeconds, searchRange } from './useServiceMap';
 import { cached } from './cache';
@@ -66,7 +67,7 @@ function useAsync<T>(key: string, load: () => Promise<T>) {
 
 /** A service without callers shows its outgoing calls. */
 export const serviceSelectors = (names: Names, s: Service) =>
-  s.rate === null
+  s.rate === null || s.requestSpans
     ? { side: 'client' as const, matchers: identitySelectors(names, 'client', s.identities) }
     : { side: 'server' as const, matchers: identitySelectors(names, 'server', s.identities) };
 
@@ -75,22 +76,28 @@ interface Queries {
   errors: string;
   p95?: string;
 }
-/** A message broker, with one of its producers or with all producers. */
-export interface Messages {
-  broker: Identity[];
-  producer?: Identity[];
-}
+/** The part of the map that is from the span metrics: a broker with one or all of its producers, or a service. */
+export type FromSpans = { broker: Identity[]; producer?: Identity[] } | { service: Identity };
+export const fromSpans = (s: Service, producer?: Service): FromSpans | undefined =>
+  s.producerSpans
+    ? { broker: s.identities, producer: producer?.identities }
+    : s.requestSpans && !producer
+      ? { service: s.identities[0] }
+      : undefined;
 
 /** The queries for the throughput, the error share, and the latency of a service or a relation. */
 export function graphQueries(
   metadata: Metadata,
   own: string[],
   virtual: boolean,
-  messages?: Messages,
+  found?: FromSpans,
   interval = '$__rate_interval'
 ): Queries {
-  if (messages && metadata.producers) {
-    return brokerQueries(metadata.producers, messages.broker, messages.producer, interval);
+  if (found && 'service' in found && metadata.spans) {
+    return incomingQueries(metadata.spans, metadata.spanNames, found.service.name, found.service.labels, interval);
+  }
+  if (found && 'broker' in found && metadata.producers) {
+    return brokerQueries(metadata.producers, found.broker, found.producer, interval);
   }
   const matchers = both(own, metadata.filter);
   const window = { range: interval };
@@ -109,9 +116,9 @@ export function useGraphs(
   metadata: Metadata,
   own: string[],
   virtual: boolean,
-  more: { caller?: boolean; service?: Service; messages?: Messages } = {}
+  more: { caller?: boolean; service?: Service; found?: FromSpans } = {}
 ) {
-  const { p95, ...exprs } = graphQueries(metadata, own, virtual, more.messages);
+  const { p95, ...exprs } = graphQueries(metadata, own, virtual, more.found);
   const times: Record<string, string> = p95 ? { p95 } : {};
   if (more.caller && !virtual) {
     times.callerP95 = graphQueries(metadata, own, true).p95!;
@@ -413,6 +420,61 @@ export function useTraceLogs(logs: Source | undefined, range: TimeRange, trace: 
 
 /** True when the app is on, undefined while the answer is not there. */
 export const useApp = (id: string) => useAsync(id, () => hasApp(id)).value;
+
+export interface Relations {
+  total: Row[];
+  failed: Row[];
+}
+const NO_RELATIONS: Relations = { total: [], failed: [] };
+
+/**
+ * The relations of a service that are not in the service graph metrics, because the caller does not create client spans.
+ * Without TraceQL metrics in Tempo, the result is empty.
+ */
+export function useProxyRelations(
+  traces: Source | undefined,
+  range: TimeRange,
+  groupBy: string[],
+  service?: Service
+): Relations {
+  const attributes = useAttributes(service ? traces : undefined);
+  const labels = [...new Set(['service_namespace', ...groupBy])];
+  const queries =
+    traces && service?.kind === 'service' && attributes?.has('service_name')
+      ? proxyQueries(service, labels, attributes)
+      : undefined;
+  const key = JSON.stringify(['proxy', traces, queries, range.from.valueOf(), range.to.valueOf()]);
+  const { value } = useAsync(key, async () => {
+    if (!queries || !service) {
+      return { id: '', ...NO_RELATIONS };
+    }
+    const none = () => [];
+    const [callees, callers] = await Promise.all([
+      traceRates(traces!, searchRange(range), queries.callees).catch(none),
+      traceRates(traces!, searchRange(range), queries.callers).catch(none),
+    ]);
+    const { name, labels: own } = service.identities[0];
+    const side = (prefix: string, of: string, row: Row): Row => ({
+      [prefix]: of,
+      ...Object.fromEntries(labels.map((l) => [`${prefix}_${l}`, row[l] ?? ''])),
+    });
+    const relation = (row: Row, caller: boolean): Row => {
+      const other = side(caller ? 'client' : 'server', String(row.service_name), row);
+      return { ...other, ...side(caller ? 'server' : 'client', name, own), connection_type: '', value: row.value };
+    };
+    const rows = [
+      ...callees.map((row) => ({ row, relation: relation(row, false) })),
+      ...callers.map((row) => ({ row, relation: relation(row, true) })),
+    ].filter(({ row }) => row.service_name && row.value);
+    // The sum of all statuses is the total. One relation has one row for each status.
+    return {
+      id: service.id,
+      total: rows.map((x) => x.relation),
+      failed: rows.filter(({ row }) => row.status === 'error').map((x) => x.relation),
+    };
+  });
+  return value && value.id === service?.id ? value : NO_RELATIONS;
+}
 
 /** The services in the same traces as the service. The value is undefined while the search runs. */
 export function useSameTraces(
