@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DataFrame, TimeRange } from '@grafana/data';
+import { DataFrame, dateTime, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
 import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo } from '../model/exceptions';
 import { brokerQueries } from '../model/brokers';
@@ -500,6 +500,11 @@ export function useProxyRelations(
   return value && value.id === service?.id ? value : NO_RELATIONS;
 }
 
+const until = (range: TimeRange, time: number): TimeRange => {
+  const [from, to] = [dateTime(0), dateTime(Math.min(time, range.to.valueOf()))];
+  return { from, to, raw: { from, to } };
+};
+
 /** The services in the same traces as the service. The value is undefined while the search runs. */
 export function useSameTraces(
   traces: Source | undefined,
@@ -507,14 +512,16 @@ export function useSameTraces(
   peers: string[],
   on: boolean,
   namespace: boolean,
-  service?: Service
+  service?: Service,
+  /** The time of the last messages, for a consumer that stopped. It does not have newer traces. */
+  stopped?: number
 ) {
   const attributes = useAttributes(on && service ? traces : undefined);
   const queries = on && traces && service && attributes ? anySpan(service, namespace, peers, attributes) : [];
-  const q = queries.join();
+  const q = [...queries, stopped ?? ''].join();
   const key = JSON.stringify([traces, q, range.from.valueOf(), range.to.valueOf()]);
   const { key: done, value } = useAsync(key, async () => {
-    const last = searchRange(range);
+    const last = searchRange(stopped === undefined ? range : until(range, stopped));
     const [results, rates] = await Promise.all([
       Promise.all(queries.map((query) => searchTraces(traces!, last, query, 300, 1))),
       // Without TraceQL metrics, the hosts without spans stay on the map.
@@ -530,5 +537,5 @@ export function useSameTraces(
   });
   // After a refresh, the services of the previous search stay until the new search is done.
   const found = value?.q === q ? value : undefined;
-  return { searching: !!q && done !== key && !found, names: found?.names, hosts: found?.hosts };
+  return { searching: queries.length > 0 && done !== key && !found, names: found?.names, hosts: found?.hosts };
 }
