@@ -51,11 +51,26 @@ const duration = (seconds?: number) =>
 // A caller without spans does not have a span, so the span of the callee is the root of the trace.
 const ROOT = 'nestedSetParent < 0';
 
+/**
+ * Tempo names a database without a host name by the address and the port of the connection. Other spans to the same
+ * address have a host name, and belong to another service on the map.
+ */
+function address(name: string): string[] {
+  const [, host, port] = /^(.*[.:].*):(\d+)$/.exec(name) ?? [];
+  return host
+    ? [
+        `(span.network.peer.address = ${quote(host)} && (span.network.peer.port = ${port} || span.network.peer.port = ${quote(port)}) && ` +
+          'span.server.address = nil && span.peer.service = nil)',
+      ]
+    : [];
+}
+
 const peer = (target: Service, peerAttributes: string[]) => {
   const names = [...new Set(target.identities.map((i) => i.name))];
   const system = target.kind === 'broker' ? ['messaging.system'] : [];
   const list = [...new Set([...peerAttributes, ...system])].flatMap((a) => names.map((n) => `span.${a} = ${quote(n)}`));
-  return list.length ? `(${list.join(' || ')})` : '';
+  const addresses = target.kind === 'database' ? names.flatMap(address) : [];
+  return list.length || addresses.length ? `(${[...list, ...addresses].join(' || ')})` : '';
 };
 
 /** The TraceQL query for the calls from one service to another service. */

@@ -232,6 +232,22 @@ describe('exceptions', () => {
     expect(errors[0].status).toBeUndefined();
   });
 
+  it('finds the calls to a database that has an IP address as its name', () => {
+    const database = (name: string, kind = 'database') =>
+      serviceExceptions(
+        { name, namespace: '', kind, identities: [{ name, labels: {} }] } as unknown as Service,
+        ['peer.service'],
+        attributesOf([])
+      );
+    expect(database('10.0.0.7:6379')).toContain(
+      '(span.peer.service = "10.0.0.7:6379" || (span.network.peer.address = "10.0.0.7" && ' +
+        '(span.network.peer.port = 6379 || span.network.peer.port = "6379") && span.server.address = nil && span.peer.service = nil))'
+    );
+    expect(database('fd00::7:6379')).toContain('span.network.peer.address = "fd00::7"');
+    expect(database('redis.shop')).not.toContain('network.peer.address');
+    expect(database('10.0.0.7:6379', 'external')).not.toContain('network.peer.address');
+  });
+
   it('searches the calls of the callers for a service without spans', () => {
     const service = (kind: string) =>
       ({ name: 'db', namespace: '', kind, identities: [{ name: 'db', labels: {} }] }) as unknown as Service;
