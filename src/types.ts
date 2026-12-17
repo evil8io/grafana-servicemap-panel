@@ -104,6 +104,8 @@ export interface Stats {
   long: boolean;
   /** The service has fewer requests than the limit of the panel, so its errors and its latency are not a problem. */
   quiet?: boolean;
+  /** The messages do not arrive in the last minutes, but the producer still sends them. */
+  stopped?: boolean;
 }
 
 export interface Change {
@@ -119,6 +121,8 @@ export interface Change {
 export interface Identity {
   name: string;
   labels: Record<string, string>;
+  /** The namespace of the callers, for a host with a short name. Another namespace can have a host with the same name. */
+  callerNamespace?: string;
 }
 
 export interface Service extends Stats {
@@ -135,8 +139,6 @@ export interface Service extends Stats {
   requestSpans?: boolean;
   /** The errors are from the spans of the service itself. Its callers can see more errors, for example HTTP 409. */
   ownErrors?: boolean;
-  /** The namespace of the callers, for a host with a short name. Another namespace can have a host with the same name. */
-  callerNamespace?: string;
   change?: Change;
   /** The complete time range, when the other values are from the last minutes. */
   average?: Stats;
@@ -149,11 +151,13 @@ export interface Call extends Stats {
   callerP95: number | null;
   /** The relation is from the traces, because the caller does not create client spans. */
   fromTraces?: boolean;
+  /** The target consumes messages of the source. */
+  messages?: boolean;
   change?: Change;
   average?: Stats;
 }
 
-export type ProblemKind = 'errors' | 'latency';
+export type ProblemKind = 'errors' | 'latency' | 'traffic';
 export interface FiringAlert {
   name: string;
   severity: string;

@@ -87,6 +87,14 @@ export function findings(
     } else {
       lines.push(`The cause can be ${service.name}, the network, or the connection pool of a caller.`);
     }
+  } else if (service.stopped) {
+    const stopped = graph.calls.filter((c) => c.target === service.id && c.stopped);
+    const producers = stopped.map((c) => graph.services.get(c.source)!.name).join(' and ');
+    const rate = sum(stopped, (c) => c.average?.rate ?? 0);
+    lines.push(
+      `${service.name} does not receive messages now, but ${producers} still sends them. Before, it received ${rate.toFixed(rate < 1 ? 2 : 1)} per second.`,
+      'A consumer that lost its connection to the broker often reports this only in its logs.'
+    );
   } else if (marks?.origin) {
     const what = marks.origin.kind === 'errors' ? 'errors likely start' : 'slowdown likely starts';
     lines.push(`The ${what} here, not in a service it calls.`);

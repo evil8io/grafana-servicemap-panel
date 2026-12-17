@@ -32,6 +32,24 @@ describe('onset', () => {
 });
 
 describe('findings', () => {
+  it('explains a consumer that stopped', () => {
+    const worker = { ...service(stats(0, 0, 0.1), {}), id: 'worker', name: 'worker', stopped: true };
+    const call = {
+      source: 'cart',
+      target: 'worker',
+      ...stats(0, 0, 0),
+      callerP95: null,
+      messages: true,
+      stopped: true,
+    };
+    const average = { rate: 1.1, failed: 0, p95: null, long: false };
+    const services = new Map([['cart', service(stats(5, 0, 0.1), {})]]);
+    const lines = findings(worker, { ...graph, services, calls: [{ ...call, average }] }, undefined, limits, {}, text);
+    expect(lines[0]).toBe(
+      'worker does not receive messages now, but cart still sends them. Before, it received 1.1 per second.'
+    );
+  });
+
   it('explains the errors that only the callers see', () => {
     const healthy = { ...service(stats(10, 0, 0.1), {}), ownErrors: true };
     const call = { source: 'web', target: 'cart', ...stats(10, 2, 0.1), callerP95: null };

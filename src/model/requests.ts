@@ -1,4 +1,4 @@
-import { Call, Group, Service, ServiceGraph } from '../types';
+import { Call, Group, Service, ServiceGraph, Stats } from '../types';
 import { buildServiceGraph, NO_TABLES, Row } from './graph';
 import { label, Names } from './names';
 import { Window } from './promql';
@@ -42,13 +42,12 @@ export function requestQueries(graph: ServiceGraph, metric: string, names: Names
 export function withRequests(graph: ServiceGraph, names: Names, requests: Row[], failedRequests: Row[]): ServiceGraph {
   const sumOf = (s: Service, rows: Row[]) =>
     rows
-      .filter(
-        (row) =>
-          s.identities.some(
-            (i) =>
-              row[serviceLabel(names)] === i.name &&
-              Object.entries(i.labels).every(([l, value]) => !names.has(l) || (row[l] ?? '') === value)
-          )
+      .filter((row) =>
+        s.identities.some(
+          (i) =>
+            row[serviceLabel(names)] === i.name &&
+            Object.entries(i.labels).every(([l, value]) => !names.has(l) || (row[l] ?? '') === value)
+        )
       )
       .reduce((sum, row) => sum + (Number(row.value) || 0), 0);
   const services = new Map(graph.services);
@@ -79,20 +78,62 @@ export function addRelations(graph: ServiceGraph, rows: Row[], failedRows: Row[]
     return graph;
   }
   const ids = new Set(added.flatMap((c) => [c.source, c.target]));
-  const services = new Map(graph.services);
+  const extra = [...found.services.values()].filter((s) => ids.has(s.id) && !graph.services.has(s.id));
+  return extend(
+    graph,
+    found.groups,
+    extra.map((s) => ({ ...s, requestSpans: true })),
+    added.map((c) => ({ ...c, fromTraces: true }))
+  );
+}
+
+/** The groups of the other graph contain the added services. */
+function extend(graph: ServiceGraph, others: Map<string, Group>, added: Service[], calls: Call[]): ServiceGraph {
+  const services = new Map([...graph.services, ...added.map((s): [string, Service] => [s.id, s])]);
   const groups = new Map(graph.groups);
-  found.services.forEach((s, id) => {
-    if (ids.has(id) && !services.has(id)) {
-      services.set(id, { ...s, requestSpans: true });
-    }
-  });
   const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
-  found.groups.forEach((g, id) => {
-    const old: Group | undefined = groups.get(id);
-    groups.set(
-      id,
-      old ? { ...old, groups: union(old.groups, g.groups), services: union(old.services, g.services) } : g
-    );
+  const path = new Set(added.flatMap((s) => s.path));
+  const own = new Set(added.map((s) => s.id));
+  others.forEach((g, id) => {
+    if (!path.has(id)) {
+      return;
+    }
+    const old: Group = groups.get(id) ?? { ...g, groups: [], services: [] };
+    groups.set(id, {
+      ...old,
+      groups: union(
+        old.groups,
+        g.groups.filter((x) => path.has(x))
+      ),
+      services: union(
+        old.services,
+        g.services.filter((x) => own.has(x))
+      ),
+    });
   });
-  return { services, groups, calls: [...graph.calls, ...added.map((c) => ({ ...c, fromTraces: true }))] };
+  return { services, groups, calls: [...graph.calls, ...calls] };
+}
+
+const NOTHING: Stats = { rate: 0, failed: 0, p95: null, long: false };
+
+/**
+ * Adds the consumers of an earlier period that did not receive messages in the complete time range. Otherwise, a consumer
+ * that failed long ago is not on the map. A producer with a new consumer probably has a replacement for the old one.
+ */
+export function addMissingConsumers(graph: ServiceGraph, earlier: ServiceGraph): ServiceGraph {
+  const pair = (c: Call) => JSON.stringify([c.source, c.target]);
+  const consumers = (g: ServiceGraph) => new Map(g.calls.filter((c) => c.messages).map((c) => [pair(c), c]));
+  const [now, before] = [consumers(graph), consumers(earlier)];
+  const replaced = new Set([...now].filter(([key]) => !before.has(key)).map(([, c]) => c.source));
+  const missing = [...before]
+    .filter(([key, c]) => !now.has(key) && graph.services.has(c.source) && !replaced.has(c.source) && c.rate)
+    .map(([, c]): Call => ({ ...c, ...NOTHING, callerP95: null, average: { ...NOTHING, rate: c.rate } }));
+  if (!missing.length) {
+    return graph;
+  }
+  const targets = new Set(missing.map((c) => c.target));
+  const added = [...earlier.services.values()]
+    .filter((s) => targets.has(s.id) && !graph.services.has(s.id))
+    .map((s): Service => ({ ...s, ...NOTHING, out: 0, average: { ...NOTHING, rate: s.rate } }));
+  return extend(graph, earlier.groups, added, missing);
 }

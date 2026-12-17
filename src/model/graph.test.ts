@@ -5,15 +5,16 @@ import {
   groupStates,
   levelOf,
   markQuiet,
+  markStopped,
   normalOf,
   NO_TABLES,
   problemOrigins,
   Row,
-  shortHosts,
   Tables,
   toggleGroup,
   withRecent,
 } from './graph';
+import { candidates, hostsOfJobs, hostsOfServices } from './hosts';
 import { askAboutMap, askAboutService } from './explain';
 import {
   contextOf,
@@ -59,11 +60,14 @@ describe('buildServiceGraph', () => {
       row('shop/cart', 'db.example.com', 1, database),
       row('shop/cart', 'kafka', 1, { connection_type: 'messaging_system' }),
     ];
-    expect(shortHosts(total)).toEqual(['blog/postgres', 'shop/kafka', 'shop/postgres']);
-    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], new Set(['shop/postgres']));
+    const graph = buildServiceGraph(
+      tables(total),
+      ['cluster', 'service_namespace'],
+      [hostsOfJobs([{ job: 'shop/postgres' }], [])]
+    );
     const found = [...graph.services.values()].filter((s) => s.name === 'postgres');
     const titles = (s: (typeof found)[0]) => s.path.map((id) => graph.groups.get(id)!.title);
-    expect(found.map((s) => [titles(s), s.kind, s.rate, s.callerNamespace])).toEqual([
+    expect(found.map((s) => [titles(s), s.kind, s.rate, s.identities[0].callerNamespace])).toEqual([
       [['eu', 'shop'], 'database', 1, 'shop'],
       [['Databases'], 'database', 2, undefined],
     ]);
@@ -135,13 +139,82 @@ describe('buildServiceGraph', () => {
     }
   });
 
+  it('finds a service by its address and by its name with the namespace', () => {
+    const database = { connection_type: 'database' };
+    const total = [
+      row('shop/cart', 'mongodb.data.svc.cluster.local', 1, database),
+      row('shop/jobs', '10.0.0.7', 2, database),
+      row('shop/web', '10.0.0.7:27017', 4, database),
+      row('shop/web', '10.0.0.8', 1, database),
+      row('shop/web', 'github.com', 1, { connection_type: 'virtual_node' }),
+    ];
+    expect(candidates(total)).toEqual({
+      services: [{ name: 'github', namespace: 'com' }],
+      addresses: ['10.0.0.7', '10.0.0.8'],
+    });
+    const service = (name: string, ip: string) => ({ cluster: 'eu', namespace: 'data', service: name, cluster_ip: ip });
+    // The metrics contain two services for the second address.
+    const rows = [service('mongodb', '10.0.0.7'), service('a', '10.0.0.8'), service('b', '10.0.0.8')];
+    const hosts = [hostsOfServices(rows, ['cluster'])];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
+    expect([...graph.services.values()].filter((s) => s.kind !== 'service').map((s) => [s.name, s.rate])).toEqual([
+      ['mongodb', 7],
+      ['10.0.0.8', 1],
+      ['github.com', 1],
+    ]);
+  });
+
+  it('finds the service of an address in the cluster of the caller', () => {
+    const type = { connection_type: 'database' };
+    const total = ['eu', 'us', 'asia'].map((cluster) =>
+      row('shop/cart', '10.0.0.7', 1, { ...type, client_cluster: cluster })
+    );
+    const service = (cluster: string, namespace: string, name: string) => ({
+      cluster,
+      namespace,
+      service: name,
+      cluster_ip: '10.0.0.7',
+    });
+    const hosts = [hostsOfServices([service('eu', 'data', 'mongodb'), service('us', 'cache', 'redis')], ['cluster'])];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
+    const found = [...graph.services.values()].filter((s) => s.kind === 'database');
+    expect(found.map((s) => [s.name, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
+      ['mongodb', 'eu', 'data'],
+      ['redis', 'us', 'cache'],
+      ['10.0.0.7', 'Databases'],
+    ]);
+  });
+
+  it('does not use the addresses of a cluster for a caller outside Kubernetes', () => {
+    const type = { connection_type: 'database', client_cluster: '' };
+    const total = [row('shop/vm', '10.0.0.7', 1, type), row('shop/vm', 'postgres', 1, type)];
+    const services = [
+      { cluster: 'eu', namespace: 'data', service: 'mongodb', cluster_ip: '10.0.0.7' },
+      { cluster: 'eu', namespace: 'shop', service: 'postgres', cluster_ip: '10.0.0.8' },
+    ];
+    const names = (groupBy: string[], location: string[]) =>
+      [...buildServiceGraph(tables(total), groupBy, [hostsOfServices(services, location)]).services.values()]
+        .filter((s) => s.kind === 'database')
+        .map((s) => [s.name, s.namespace]);
+    expect(names(['cluster', 'service_namespace'], ['cluster'])).toEqual([
+      ['10.0.0.7', ''],
+      ['postgres', ''],
+    ]);
+    // Without a group for the cluster, the panel cannot see where the caller is.
+    expect(names(['service_namespace'], [])[0]).toEqual(['10.0.0.7', '']);
+  });
+
   it('shows a message broker with spans of its own one time, in its namespace', () => {
     const total = [
       row('user', 'shop/nats', 1, { connection_type: 'virtual_node' }),
       row('shop/cart', 'nats', 5, { connection_type: 'messaging_system' }),
       row('blog/api', 'nats.shop.svc.cluster.local', 2, { connection_type: 'messaging_system' }),
     ];
-    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], new Set(['shop/nats']));
+    const graph = buildServiceGraph(
+      tables(total),
+      ['cluster', 'service_namespace'],
+      [hostsOfJobs([{ job: 'shop/nats' }], [])]
+    );
     const found = [...graph.services.values()].filter((s) => s.name === 'nats');
     expect(found.map((s) => [s.kind, s.rate, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
       ['broker', 8, 'eu', 'shop'],
@@ -248,6 +321,9 @@ describe('compareGraphs', () => {
     expect(normalOf([period(4, 0.1), period(0.1, 3)]).calls).toMatchObject([{ rate: 10, failed: 0.1, p95: 0.1 }]);
     // A period with a few calls does not show the normal state.
     expect(normalOf([period(4, 3), period(0, 0.001, 0.01)]).calls).toMatchObject([{ failed: 4, p95: 3 }]);
+    // The calls of a period with many errors fail fast, which is not the normal latency.
+    expect(normalOf([period(0.1, 0.03), period(9, 0.002)]).calls).toMatchObject([{ failed: 0.1, p95: 0.03 }]);
+    expect(normalOf([period(9, 0.002)]).calls).toMatchObject([{ p95: null }]);
   });
 
   it('shows the last minutes and keeps the average', () => {
@@ -257,6 +333,38 @@ describe('compareGraphs', () => {
     expect(named(graph, 'cart')).toMatchObject({ rate: 4, failed: 2, average: { rate: 10, failed: 0 } });
     expect(named(graph, 'old')).toMatchObject({ rate: 0, average: { rate: 1 } });
     expect(named(graph, 'web')).toMatchObject({ rate: null, out: 4 });
+  });
+});
+
+describe('markStopped', () => {
+  const broker = { connection_type: 'messaging_system', producer_spans: 'true' };
+  const messages = { connection_type: 'messaging_system' };
+  const average = [
+    row('shop/api', 'nats', 2, broker),
+    row('shop/api', 'shop/worker', 1, messages),
+    row('shop/api', 'shop/audit', 0.01, messages),
+  ];
+  const stopped = (recent: Row[]) => {
+    const graph = markStopped(withRecent(build(average), build(recent)), 300);
+    return {
+      names: [...graph.services.values()].filter((s) => s.stopped).map((s) => s.name),
+      origins: problemOrigins(graph, limits).map((o) => [o.service.name, o.kind]),
+    };
+  };
+
+  it('marks a consumer without messages while the producer still sends', () => {
+    // "audit" receives only a few messages, so their absence does not show a problem.
+    expect(stopped([row('shop/api', 'nats', 2, broker)])).toEqual({
+      names: ['worker'],
+      origins: [['worker', 'traffic']],
+    });
+  });
+
+  it('does not mark a consumer when the producer also stopped or when messages arrive', () => {
+    expect(stopped([]).names).toEqual([]);
+    expect(stopped([row('shop/api', 'nats', 0.5, broker)]).names).toEqual([]);
+    const arriving = [row('shop/api', 'nats', 2, broker), row('shop/api', 'shop/worker', 0.3, messages)];
+    expect(stopped(arriving).names).toEqual([]);
   });
 });
 

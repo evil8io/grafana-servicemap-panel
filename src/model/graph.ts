@@ -14,6 +14,7 @@ import {
   Stats,
   VisibleGraph,
 } from '../types';
+import { findHost, KnownHosts } from './hosts';
 
 export type Row = Record<string, string | number | null | undefined>;
 export interface Tables {
@@ -50,7 +51,7 @@ const KIND_WORDS: Partial<Record<Kind, string>> = {
 };
 const KUBERNETES_HOST = /^([^.]+)\.([^.]+)\.svc(?:\.[^:]+)?(?::\d+)?$/;
 /** A host without spans is in the same location as its caller, but it can belong to another team. */
-const LOCATION = /cluster|cloud|region|zone|environment/;
+export const LOCATION = /cluster|cloud|region|zone|environment/;
 /** The map closes more levels of groups until it has at most this number of cards. */
 const MAX_CARDS = 80;
 
@@ -75,29 +76,12 @@ export const errorLevel = (s: Changed, limits: Limits) => {
   return level > 1 && s.change?.earlier && !s.change.errors ? level - 1 : level;
 };
 /** 0 is unknown, 1 is healthy, 2 is a warning, 3 is critical. */
-export const levelOf = (s: Changed, limits: Limits) => Math.max(errorLevel(s, limits), slowLevel(s, limits));
+export const levelOf = (s: Changed, limits: Limits) =>
+  s.stopped ? 3 : Math.max(errorLevel(s, limits), slowLevel(s, limits));
 export const hasProblem = (s: Changed, limits: Limits) => severity(s, limits) > 1 || levelOf(s, limits) > 1;
 
-/** The name of a Kubernetes Service without its namespace. */
-const SHORT_HOST = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
-const shortHost = (row: Row) => {
-  const namespace = text(row.client_service_namespace);
-  return SHORT_HOST.test(text(row.server)) && namespace && !text(row.server_service_namespace)
-    ? `${namespace}/${row.server}`
-    : undefined;
-};
-/**
- * The hosts with a short name, as "namespace of the caller/name". In Kubernetes, such a name belongs to a service in the
- * namespace of the caller. But it can also be another name, for example "postgresql" for a database outside the cluster.
- */
-export const shortHosts = (rows: Row[]) => [...new Set(rows.flatMap((row) => shortHost(row) ?? []))].sort();
-
-/** The set "local" contains the short hosts that are services in the namespace of their callers. */
-export function buildServiceGraph(
-  tables: Tables,
-  groupBy: string[],
-  local: ReadonlySet<string> = new Set()
-): ServiceGraph {
+/** The map puts the known hosts in their namespace. */
+export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: KnownHosts[] = []): ServiceGraph {
   const services = new Map<string, Service>();
   const groups = new Map<string, Group>();
 
@@ -159,18 +143,18 @@ export function buildServiceGraph(
         : type === 'database' || databases.has(pair(row))
           ? 'database'
           : 'external';
-    if (local.has(shortHost(row) ?? '')) {
-      const own = labels.map(({ label }) => ({
-        label,
-        value: label.includes('namespace') || LOCATION.test(label) ? text(row[`client_${label}`]) : '',
-      }));
-      const callerNamespace = text(row.client_service_namespace);
+    const own = findHost(row, hosts);
+    if (own) {
       return {
         ...known,
-        namespace: callerNamespace,
-        labels: own,
+        name: own.name,
+        namespace: own.namespace,
+        labels: labels.map(({ label }) => ({
+          label,
+          value: label.includes('namespace') ? own.namespace : LOCATION.test(label) ? text(row[`client_${label}`]) : '',
+        })),
         kind: kind === 'external' ? ('host' as Kind) : kind,
-        callerNamespace,
+        identity: own.short ? { ...identity, callerNamespace: own.namespace } : identity,
       };
     }
     const host = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
@@ -214,7 +198,6 @@ export function buildServiceGraph(
         long: false,
         out: 0,
         identities: [],
-        ...('callerNamespace' in d ? { callerNamespace: d.callerNamespace } : {}),
         path: addGroups(path.length || !groupBy.length ? path : [{ label: '', value: 'Without a group' }]),
       };
       services.set(id, service);
@@ -289,6 +272,9 @@ export function buildServiceGraph(
     .filter((row) => row.connection_type === 'messaging_system')
     .forEach((row) => {
       const [source, target] = lookup.get(rowKey(row, groupBy))!;
+      if (target.kind === 'service') {
+        calls.get(keyOf(source.id, target.id))!.messages = true;
+      }
       if (producers.has(source) && target.kind === 'service') {
         source.out -= Number(row.value) || 0;
       }
@@ -385,6 +371,9 @@ export function withRecent(average: ServiceGraph, recent: ServiceGraph): Service
   };
 }
 
+/** With this share of errors, a service does not work. */
+const BROKEN_SHARE = 50;
+
 /**
  * The normal state of each service and each relation: the lowest share of errors and the lowest latency of the periods. A
  * problem that is in one of the periods is then not normal. The seconds are the length of each period.
@@ -395,7 +384,8 @@ export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }
     const usable = list.filter(({ s, seconds }) => enough(s, seconds));
     const all = (usable.length ? usable : list).map(({ s }) => s);
     const share = Math.min(...all.map((s) => errorShare(s) ?? 0));
-    const times = all.flatMap((s) => (s.p95 === null ? [] : [s.p95]));
+    // A service that does not work often fails fast. The latency of such a period is not normal.
+    const times = all.flatMap((s) => (s.p95 === null || (errorShare(s) ?? 0) >= BROKEN_SHARE ? [] : [s.p95]));
     const [first] = all;
     return {
       ...first,
@@ -421,7 +411,6 @@ export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }
 }
 
 /** A service with few requests has a problem when at least this share and this number of its requests fail. */
-const BROKEN_SHARE = 50;
 const BROKEN_FAILED = 20;
 
 /**
@@ -444,6 +433,31 @@ export function markQuiet(graph: ServiceGraph, minRate: number, seconds: number)
 /** With fewer calls, one call changes the share of errors or the latency too much. */
 const MIN_FAILED = 3;
 const MIN_CALLS = 10;
+
+/**
+ * Marks the consumers that received messages on average, but do not receive them in the last minutes, although a producer
+ * still sends messages to a broker. Such a consumer does not create spans, so nothing else on the map shows its problem.
+ * A callee with HTTP or gRPC does not need this, because its callers see errors.
+ */
+export function markStopped(graph: ServiceGraph, seconds: number): ServiceGraph {
+  const sends = new Set(
+    graph.calls
+      .filter((c) => graph.services.get(c.target)!.kind === 'broker' && c.rate && c.rate >= (c.average?.rate ?? 0) / 2)
+      .map((c) => c.source)
+  );
+  const missing = (c: Call) => c.rate === 0 && (c.average?.rate ?? 0) * seconds >= MIN_CALLS && sends.has(c.source);
+  const incoming = graph.calls.filter((c) => c.messages);
+  const stopped = new Set(incoming.filter(missing).map((c) => c.target));
+  incoming.filter((c) => c.rate).forEach((c) => stopped.delete(c.target));
+  if (!stopped.size) {
+    return graph;
+  }
+  return {
+    ...graph,
+    services: new Map([...graph.services].map(([id, s]) => [id, stopped.has(id) ? { ...s, stopped: true } : s])),
+    calls: graph.calls.map((c) => (c.messages && stopped.has(c.target) && missing(c) ? { ...c, stopped: true } : c)),
+  };
+}
 
 /**
  * True when chance does not explain the higher share of errors. With 400 calls and 1 % errors, a share of 2.5 % occurs by
@@ -540,7 +554,7 @@ export const MAX_ORIGINS = 3;
 export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
   const others = graph.calls.filter((c) => c.source !== c.target);
   const changed = (s: Changed) =>
-    !!s.change && (slowLevel(s, limits) > 1 || (s.change.errors && severity(s, limits) > 1));
+    !!s.stopped || (!!s.change && (slowLevel(s, limits) > 1 || (s.change.errors && severity(s, limits) > 1)));
   const isNew = (c: Call) => changed(c) && changed(graph.services.get(c.target)!);
   // A new relation with only a few calls does not show a problem.
   const isRare = (c: Call) => !!c.change?.isNew && !c.change.errors;
@@ -562,9 +576,10 @@ export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
       const own = calls.filter((c) => c.target === id);
       // The callers of a slow service can report timeouts. The service itself then does not have errors.
       const errors = own.some((c) => errorLevel(c, limits) > 1) && errorLevel(graph.services.get(id)!, limits) > 1;
-      const kind: ProblemKind = errors ? 'errors' : 'latency';
+      const stopped = !!graph.services.get(id)!.stopped;
+      const kind: ProblemKind = stopped ? 'traffic' : errors ? 'errors' : 'latency';
       // The number of calls per second with the problem.
-      const impact = own.reduce((sum, c) => sum + (errors ? c.failed : (c.rate ?? 0)), 0);
+      const impact = own.reduce((sum, c) => sum + ((stopped ? c.average?.rate : errors ? c.failed : c.rate) ?? 0), 0);
       const level = Math.max(...own.map((c) => levelOf(c, limits)));
       const target = graph.services.get(id)!;
       const callers =
@@ -734,7 +749,7 @@ export function buildVisibleGraph(
       long: false,
       out: 0,
       size: ids.length,
-      failing: all.filter((s) => errorLevel(s, limits) > 1).length,
+      failing: all.filter((s) => s.stopped || errorLevel(s, limits) > 1).length,
       slow: all.filter((s) => slowLevel(s, limits) > 1).length,
       level: Math.max(...all.map((s) => levelOf(s, limits))),
       marks: {

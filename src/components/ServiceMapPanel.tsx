@@ -9,7 +9,15 @@ import { useProxyRelations, useSameTraces } from '../data/useDetails';
 import { useLogos } from '../data/useLogos';
 import { useMarks } from '../data/useMarks';
 import { averageSeconds, rangeSeconds, recentSeconds, useServiceMap } from '../data/useServiceMap';
-import { buildVisibleGraph, groupStates, hasProblem, markQuiet, problemOrigins, toggleGroup } from '../model/graph';
+import {
+  buildVisibleGraph,
+  groupStates,
+  hasProblem,
+  markQuiet,
+  markStopped,
+  problemOrigins,
+  toggleGroup,
+} from '../model/graph';
 import { askAboutMap } from '../model/explain';
 import { matcherValue, parseMatchers } from '../model/promql';
 import { addRelations } from '../model/requests';
@@ -152,7 +160,12 @@ function ServiceMap({
   const loadedGroups = useMemo<string[]>(() => (scope ? JSON.parse(scope)[0] : []), [scope]);
   const relations = useProxyRelations(traces, timeRange, loadedGroups, center);
   const graph = useMemo(
-    () => loaded && markQuiet(addRelations(loaded, relations.total, relations.failed, loadedGroups), minRate, seconds),
+    () =>
+      loaded &&
+      markStopped(
+        markQuiet(addRelations(loaded, relations.total, relations.failed, loadedGroups), minRate, seconds),
+        seconds
+      ),
     [loaded, relations, loadedGroups, minRate, seconds]
   );
   const focusOptions = useMemo(

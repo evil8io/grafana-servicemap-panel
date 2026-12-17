@@ -1,6 +1,6 @@
-import { buildServiceGraph, NO_TABLES, Row } from './graph';
+import { buildServiceGraph, markStopped, NO_TABLES, Row } from './graph';
 import { namesOf } from './names';
-import { addRelations, requestQueries, withRequests } from './requests';
+import { addMissingConsumers, addRelations, requestQueries, withRequests } from './requests';
 import { focusChoices, servicesOfJob } from './scope';
 
 const groupBy = ['cluster', 'service_namespace'];
@@ -81,6 +81,29 @@ describe('addRelations', () => {
       named(graph, 'api').id,
       added.id,
     ]);
+  });
+});
+
+describe('addMissingConsumers', () => {
+  const messages = { connection_type: 'messaging_system' };
+  const build = (total: Row[]) => buildServiceGraph({ ...NO_TABLES, total }, groupBy);
+  const broker = row('api', 'nats', 5, { ...virtual, ...messages });
+  const earlier = build([broker, row('api', 'worker', 5, messages)]);
+
+  it('adds a consumer that does not receive messages any more', () => {
+    const next = addMissingConsumers(build([broker]), earlier);
+    expect(named(next, 'worker')).toMatchObject({ rate: 0, average: { rate: 5 } });
+    expect(next.groups.get(named(next, 'worker').path[1])!.services).toEqual([
+      named(next, 'api').id,
+      named(next, 'worker').id,
+    ]);
+    const stopped = markStopped(next, 300);
+    expect([...stopped.services.values()].filter((s) => s.stopped).map((s) => s.name)).toEqual(['worker']);
+  });
+
+  it('does not add a consumer that has a replacement', () => {
+    const renamed = build([broker, row('api', 'worker-v2', 5, messages)]);
+    expect(addMissingConsumers(renamed, earlier)).toBe(renamed);
   });
 });
 

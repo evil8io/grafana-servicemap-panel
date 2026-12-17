@@ -36,9 +36,11 @@ export function Causes({ graph, origins, events, limits, timeZone, onSelect }: P
           ?.filter((e) => e.kind === 'version')
           .at(-1);
         const facts = [
-          kind === 'errors'
-            ? `${shareText(service)} errors`
-            : `${latencyText(service)}${slowerText(service.change) && `, ${slowerText(service.change)} slower`}`,
+          kind === 'traffic'
+            ? 'receives no messages'
+            : kind === 'errors'
+              ? `${shareText(service)} errors`
+              : `${latencyText(service)}${slowerText(service.change) && `, ${slowerText(service.change)} slower`}`,
           version && !old
             ? `${version.text.toLowerCase()} since ${dateTimeFormat(version.time, { format: 'HH:mm', timeZone })}`
             : '',

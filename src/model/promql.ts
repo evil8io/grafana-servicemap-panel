@@ -46,6 +46,10 @@ export function identitySelectors(names: Names, side: Side, identities: Identity
     [
       `${side}=${quote(i.name)}`,
       ...Object.entries(i.labels).map(([l, v]) => `${sideLabel(names, l, side)}=${quote(v)}`),
+      // The metrics do not contain the namespace of a host with a short name.
+      ...(side === 'server' && i.callerNamespace
+        ? [`${sideLabel(names, NAMESPACE, 'client')}=${quote(i.callerNamespace)}`]
+        : []),
     ].join(', ')
   );
 }

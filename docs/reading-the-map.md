@@ -26,7 +26,7 @@ The errors of a service come from its own spans, if you have span metrics with t
 
 A database does not send traces, so its callers measure its errors and latency. If only one of several callers has the problem, "start here" marks this caller and not the database. This works only if all callers use the same name for the database.
 
-By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
+By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. The latency of a period in which most calls failed does not count, because failed calls are often fast. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
 
 If there is no data from one day earlier, the map uses the start of your data instead. The text at the bottom of the map shows the comparison.
 
@@ -42,6 +42,8 @@ The panel finds them with fixed rules:
 2. It keeps only the most important problems. New critical problems come first, then new warnings, then problems that were there before. The called service has to have the problem too, not only one of its callers.
 3. It follows the calls down. A service is a probable cause if it has such a problem and does not call another service that has one. If services call each other in a loop, the one with the most failed calls counts.
 4. It sorts by level, then by the number of affected calls per second.
+
+A consumer that does not receive messages any more is also a probable cause, if its producer still sends them. Such a consumer often reports its problem only in its logs, for example after it lost the connection to the message broker. The map compares the last 5 minutes with the average and the earlier period. A consumer with less than 10 expected messages does not get this mark. Neither does a consumer with a replacement for the same producer.
 
 This is a starting point and not a proof. The panel only knows the services in your service graph. If a disk is full or DNS fails, it shows the service where the effect starts.
 
@@ -81,5 +83,5 @@ With a Tempo data source, a focus with more than one step shows only services fr
 - A line between two closed groups combines several relations. Its latency is the highest p95 of these relations.
 - A service with fewer than 10 calls in the last 5 minutes is not marked as slower, because a single call would change the result. With "Average", the limit is 10 calls in the time range.
 - "Ignore calls longer than" applies only to the latency. Throughput and errors still count long calls.
-- Databases, message brokers, and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller. The same applies to a short name such as `postgres`, if `target_info` has a service with this name in the namespace of the caller.
+- Databases, message brokers, and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller. The same applies to a short name such as `postgres` and to the IP address of a Kubernetes Service, if `kube_service_info` contains the service. For a short name, `target_info` is also sufficient. The panel looks only in the cluster of the caller. For this, the map needs groups for a cluster label that the metric also contains. Without these groups, an address stays an address. The same applies to a caller outside Kubernetes.
 - Repeated panels share one view, because Grafana gives them the same panel ID.
