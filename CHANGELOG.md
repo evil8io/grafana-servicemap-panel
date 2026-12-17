@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.6.1...v0.6.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* show a message broker one time, in its namespace ([#37](https://github.com/evil8io/grafana-servicemap-panel/issues/37)) ([c52198e](https://github.com/evil8io/grafana-servicemap-panel/commit/c52198ef173acf1ec512415ee4de902efd0b0acf))
+
 ## [0.6.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.6.0...v0.6.1) (2026-12-17)
 
 
