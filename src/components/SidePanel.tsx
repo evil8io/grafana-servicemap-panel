@@ -635,12 +635,13 @@ const facts = (
   own: string[],
   virtual: boolean,
   errorTraces: string,
-  found: FromSpans | undefined
+  found: FromSpans | undefined,
+  service?: Service
 ): Facts => ({
   from: c.range.from.valueOf(),
   to: c.range.to.valueOf(),
   recent: c.recent,
-  queries: { ...graphQueries(c.metadata, own, virtual, found, '5m'), ...(c.traces ? { errorTraces } : {}) },
+  queries: { ...graphQueries(c.metadata, own, virtual, found, '5m', service), ...(c.traces ? { errorTraces } : {}) },
 });
 
 function ServiceDetails({ service, ...c }: Common & { service: Service }) {
@@ -775,7 +776,8 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
                     matchers,
                     virtual,
                     serviceQuery(service, true, c.options.peerAttributes ?? [], c.attributes),
-                    spanSource
+                    spanSource,
+                    service
                   ),
                   errors: causes.value,
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,

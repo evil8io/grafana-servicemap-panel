@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { dateTime, TimeRange } from '@grafana/data';
-import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, Tables, withRecent } from '../model/graph';
+import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, shortHosts, Tables, withRecent } from '../model/graph';
 import { producerQueries, Producers, producersOf, withProducers } from '../model/brokers';
 import { jobOf } from '../model/links';
 import { byJob } from '../model/marks';
@@ -9,7 +9,7 @@ import { requestQueries, withRequests } from '../model/requests';
 import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
 import { candidates, metricSelector } from '../model/spanMetrics';
 import { Compare, Focus, ServiceGraph, ServiceMapOptions, View } from '../types';
-import { loadVersions } from './useMarks';
+import { jobSelector, loadVersions } from './useMarks';
 import { cached } from './cache';
 import { errorText, labelNames, labelValues, query, Source, toRows, toSeries } from './api';
 
@@ -127,6 +127,19 @@ async function loadTables(
   };
 }
 
+/** The short hosts that are services. The metric "target_info" has the job "namespace/name" of each service with metrics. */
+async function localHosts(source: Source, range: TimeRange, jobs: string[]): Promise<Set<string>> {
+  if (!jobs.length) {
+    return new Set();
+  }
+  const load = async () => {
+    const info = `last_over_time(${jobSelector(jobs)}[${averageSeconds(range)}s])`;
+    const { found } = await query(source, range, { found: `group by (job) (${info})` });
+    return new Set(toRows(found).map((row) => String(row.job)));
+  };
+  return cached(['local hosts', source, jobs], range, load).catch(() => new Set());
+}
+
 /** The length of the last part of the time range with "recent" values. A short time range does not have such a part. */
 const RECENT_SECONDS = 300;
 export const recentSeconds = (range: TimeRange) =>
@@ -232,7 +245,7 @@ export function useServiceMap(
       const metadata: Metadata = { ...loaded, filter: matchers, producers };
       const load = async (window: Window) => {
         const { tables, notice } = await loadTables(source, range, groupBy, matchers, window, metadata);
-        const graph = buildServiceGraph(tables, groupBy);
+        const graph = buildServiceGraph(tables, groupBy, await localHosts(source, range, shortHosts(tables.total)));
         const { spans, spanNames } = loaded;
         const exprs = spans && requestQueries(graph, spans, spanNames, window);
         const rows = exprs && (await query(source, range, exprs).catch(() => undefined));

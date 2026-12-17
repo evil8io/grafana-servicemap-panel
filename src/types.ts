@@ -133,6 +133,10 @@ export interface Service extends Stats {
   producerSpans?: boolean;
   /** The requests are from the span metrics, because the service graph metrics do not contain a caller. */
   requestSpans?: boolean;
+  /** The errors are from the spans of the service itself. Its callers can see more errors, for example HTTP 409. */
+  ownErrors?: boolean;
+  /** The namespace of the callers, for a host with a short name. Another namespace can have a host with the same name. */
+  callerNamespace?: string;
   change?: Change;
   /** The complete time range, when the other values are from the last minutes. */
   average?: Stats;

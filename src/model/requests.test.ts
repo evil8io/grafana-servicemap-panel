@@ -32,11 +32,11 @@ const request = (value: number, more: Row = {}): Row => ({
   ...more,
 });
 
-describe('requests of a service without callers', () => {
-  it('asks only for the services without callers', () => {
+describe('requests from the span metrics', () => {
+  it('asks for the services with spans', () => {
     const queries = requestQueries(graph, 'calls', names, { range: '60s', offset: '5m' })!;
     expect(queries.requests).toBe(
-      'sum by ("service.name", "service.namespace", cluster) (rate(calls{"service.name"=~"api", ' +
+      'sum by ("service.name", "service.namespace", cluster) (rate(calls{"service.name"=~"api|proxy", ' +
         '"span.kind"=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[60s] offset 5m)) > 0'
     );
     expect(queries.failedRequests).toContain('"status.code"="STATUS_CODE_ERROR"');
@@ -48,6 +48,18 @@ describe('requests of a service without callers', () => {
     const api = named(withRequests(graph, names, rows, [request(0.5)]), 'api');
     expect(api).toMatchObject({ rate: 4, failed: 0.5, requestSpans: true });
     expect(named(withRequests(graph, names, [], []), 'api').rate).toBeNull();
+  });
+
+  it('takes the share of errors of a service with callers from its own spans', () => {
+    const total = [row('web', 'api', 10)];
+    const called = buildServiceGraph({ ...NO_TABLES, total, failed: [row('web', 'api', 2)] }, groupBy);
+    const next = withRequests(called, names, [request(20)], [request(1)]);
+    expect(named(next, 'api')).toMatchObject({ rate: 10, failed: 0.5, ownErrors: true });
+    expect(next.calls[0].failed).toBe(2);
+    // Without spans or without their status, the value of the callers stays.
+    expect(named(withRequests(called, names, [], []), 'api').failed).toBe(2);
+    const noStatus = namesOf(['service.name', 'service.namespace', 'cluster', 'span.kind']);
+    expect(named(withRequests(called, noStatus, [request(20)], []), 'api').failed).toBe(2);
   });
 });
 

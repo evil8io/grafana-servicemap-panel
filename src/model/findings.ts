@@ -1,5 +1,5 @@
 import type { Series } from '../data/api';
-import { Marks, Service, ServiceGraph } from '../types';
+import { Marks, Service, ServiceGraph, Stats } from '../types';
 import { ServiceEvent } from './events';
 import { comparedCallers, errorLevel, errorShare, levelOf, Limits, severity, slowLevel } from './graph';
 
@@ -45,6 +45,9 @@ const last = (s: Series | undefined) => {
   return values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
 };
 
+const sum = <T>(list: T[], value: (x: T) => number) => list.reduce((total, x) => total + value(x), 0);
+const share = (s: Stats) => `${(errorShare(s) ?? 0).toFixed(1)} %`;
+
 /** What the panel found out about the problem of a service, in sentences. A service can be slow and fail at the same time. */
 export function findings(
   service: Service,
@@ -87,6 +90,15 @@ export function findings(
   } else if (marks?.origin) {
     const what = marks.origin.kind === 'errors' ? 'errors likely start' : 'slowdown likely starts';
     lines.push(`The ${what} here, not in a service it calls.`);
+  }
+  const calls = graph.calls.filter((c) => c.target === service.id && c.rate);
+  const seen = calls.length
+    ? { ...calls[0], rate: sum(calls, (c) => c.rate!), failed: sum(calls, (c) => c.failed) }
+    : undefined;
+  if (service.ownErrors && !service.quiet && !errors && seen && severity(seen, limits) > 1) {
+    lines.push(
+      `The callers see ${share(seen)} errors, but ${service.name} reports ${share(service)}. For a caller, a timeout and HTTP 4xx are also errors.`
+    );
   }
   if (failing) {
     const old = (earlier && errorShare(earlier)) ?? 0;

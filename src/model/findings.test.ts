@@ -32,6 +32,14 @@ describe('onset', () => {
 });
 
 describe('findings', () => {
+  it('explains the errors that only the callers see', () => {
+    const healthy = { ...service(stats(10, 0, 0.1), {}), ownErrors: true };
+    const call = { source: 'web', target: 'cart', ...stats(10, 2, 0.1), callerP95: null };
+    expect(findings(healthy, { ...graph, calls: [call] }, undefined, limits, {}, text)).toEqual([
+      'The callers see 20.0 % errors, but cart reports 0.0 %. For a caller, a timeout and HTTP 4xx are also errors.',
+    ]);
+  });
+
   it('explains a slow service', () => {
     const slow = service(stats(10, 0, 4), { slower: 400, earlier: stats(10, 0, 0.01) });
     const evidence = { p95: series([0.01, 0.01, 0.01, 4, 4, 4, 4]), p50: series([0.005, 0.005, 0.005, 2, 2, 2, 2]) };

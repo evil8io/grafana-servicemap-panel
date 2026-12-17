@@ -71,7 +71,12 @@ function useAsync<T>(key: string, load: () => Promise<T>) {
 export const serviceSelectors = (names: Names, s: Service) =>
   s.rate === null || s.requestSpans
     ? { side: 'client' as const, matchers: identitySelectors(names, 'client', s.identities) }
-    : { side: 'server' as const, matchers: identitySelectors(names, 'server', s.identities) };
+    : { side: 'server' as const, matchers: serverSelectors(names, s) };
+/** The metrics do not contain the namespace of a host with a short name, so the namespace of its callers selects it. */
+const serverSelectors = (names: Names, s: Service) =>
+  both(identitySelectors(names, 'server', s.identities), [
+    s.callerNamespace ? `${label(names, 'client_service_namespace')}=${JSON.stringify(s.callerNamespace)}` : '',
+  ]);
 
 interface Queries {
   rate: string;
@@ -93,7 +98,8 @@ export function graphQueries(
   own: string[],
   virtual: boolean,
   found?: FromSpans,
-  interval = '$__rate_interval'
+  interval = '$__rate_interval',
+  service?: Service
 ): Queries {
   if (found && 'service' in found && metadata.spans) {
     return incomingQueries(metadata.spans, metadata.spanNames, found.service.name, found.service.labels, interval);
@@ -107,7 +113,16 @@ export function graphQueries(
   const failed = sumRate('failed_total', matchers, window);
   return {
     rate: total,
-    errors: `100 * (${failed} or ${total} * 0) / ${total}`,
+    errors:
+      service?.ownErrors && metadata.spans
+        ? incomingQueries(
+            metadata.spans,
+            metadata.spanNames,
+            service.identities[0].name,
+            service.identities[0].labels,
+            interval
+          ).errors
+        : `100 * (${failed} or ${total} * 0) / ${total}`,
     p95: latency(virtual ? 'client' : 'server', matchers, window, [], metadata.latency),
   };
 }
@@ -120,7 +135,7 @@ export function useGraphs(
   virtual: boolean,
   more: { caller?: boolean; service?: Service; found?: FromSpans } = {}
 ) {
-  const { p95, ...exprs } = graphQueries(metadata, own, virtual, more.found);
+  const { p95, ...exprs } = graphQueries(metadata, own, virtual, more.found, '$__rate_interval', more.service);
   const times: Record<string, string> = p95 ? { p95 } : {};
   if (more.caller && !virtual) {
     times.callerP95 = graphQueries(metadata, own, true).p95!;
@@ -350,8 +365,8 @@ export function useTimeShares(
   const names = metadata.names;
   const exprs: Record<string, string> = callees.length
     ? {
-        total: timeSpent('server', identitySelectors(names, 'server', service.identities), window, metadata.latency),
-        calls: sumRate('total', identitySelectors(names, 'server', service.identities), window),
+        total: timeSpent('server', serverSelectors(names, service), window, metadata.latency),
+        calls: sumRate('total', serverSelectors(names, service), window),
       }
     : {};
   callees.forEach(({ target }, i) => {
