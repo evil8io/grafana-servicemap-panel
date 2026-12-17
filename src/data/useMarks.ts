@@ -16,7 +16,8 @@ const MAX_PODS = 200;
 const regex = (list: string[]) =>
   JSON.stringify([...new Set(list)].map((x) => x.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|'));
 const jobMatcher = (jobs: string[]) => (jobs.length <= MAX_JOBS ? `, job=~${regex(jobs)}` : '');
-export const infoSelector = (jobs: Map<string, Service[]>) => `{${INFO}${jobMatcher([...jobs.keys()])}}`;
+export const jobSelector = (jobs: string[]) => `{${INFO}${jobMatcher(jobs)}}`;
+export const infoSelector = (jobs: Map<string, Service[]>) => jobSelector([...jobs.keys()]);
 
 /** The labels of the groups that exist in the metric, so that the same service in two clusters has two rows. */
 export const groupLabels = (services: Map<string, Service[]>, names: Names) =>

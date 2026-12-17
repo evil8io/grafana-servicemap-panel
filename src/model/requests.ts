@@ -8,21 +8,25 @@ import { failed, metricSelector, REQUEST_KINDS, serviceLabel } from './spanMetri
  * Tempo adds a relation only for a client span with a server span. Some proxies, for example nginx, create only a server
  * span. The service behind the proxy then has requests, but the service graph metrics do not contain them.
  */
-const withoutCallers = (graph: ServiceGraph) =>
-  [...graph.services.values()].filter((s) => s.kind === 'service' && s.rate === null);
+const withSpans = (graph: ServiceGraph) => [...graph.services.values()].filter((s) => s.kind === 'service');
+/** A longer list makes the query too large. Then the query reads all services. */
+const MAX_SERVICES = 200;
 
 const escape = (v: string) => v.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 
-/** The requests of the services without callers, from the span metrics. It is undefined when all services have callers. */
+/** The requests that the services record themselves, from the span metrics. */
 export function requestQueries(graph: ServiceGraph, metric: string, names: Names, { range, offset }: Window) {
-  const services = [...new Set(withoutCallers(graph).map((s) => s.name))].sort();
+  const all = withSpans(graph);
+  const services = [...new Set(all.map((s) => s.name))].sort();
   if (!services.length || !names.has('span_kind')) {
     return undefined;
   }
-  const labels = Object.keys(withoutCallers(graph)[0].identities[0].labels).filter((l) => names.has(l));
+  const labels = Object.keys(all[0].identities[0].labels).filter((l) => names.has(l));
   const by = [serviceLabel(names), ...labels].map((l) => label(names, l)).join(', ');
   const matchers = [
-    `${label(names, serviceLabel(names))}=~${JSON.stringify(services.map(escape).join('|'))}`,
+    ...(services.length <= MAX_SERVICES
+      ? [`${label(names, serviceLabel(names))}=~${JSON.stringify(services.map(escape).join('|'))}`]
+      : []),
     `${label(names, 'span_kind')}${REQUEST_KINDS}`,
   ];
   const sum = (list: string[]) =>
@@ -30,20 +34,36 @@ export function requestQueries(graph: ServiceGraph, metric: string, names: Names
   return { requests: sum(matchers), failedRequests: sum([...matchers, failed(names)]) };
 }
 
+/**
+ * A service without callers gets its requests and its errors from the span metrics. For the other services, only the share
+ * of errors is from there. In the service graph metrics, a call also fails when only the caller reports an error. For a
+ * caller, HTTP 404 and 409 are errors. For the called service, they are normal answers.
+ */
 export function withRequests(graph: ServiceGraph, names: Names, requests: Row[], failedRequests: Row[]): ServiceGraph {
   const sumOf = (s: Service, rows: Row[]) =>
     rows
       .filter(
         (row) =>
-          row[serviceLabel(names)] === s.name &&
-          Object.entries(s.identities[0].labels).every(([l, value]) => !names.has(l) || (row[l] ?? '') === value)
+          s.identities.some(
+            (i) =>
+              row[serviceLabel(names)] === i.name &&
+              Object.entries(i.labels).every(([l, value]) => !names.has(l) || (row[l] ?? '') === value)
+          )
       )
       .reduce((sum, row) => sum + (Number(row.value) || 0), 0);
   const services = new Map(graph.services);
-  withoutCallers(graph).forEach((s) => {
+  // Without the status of the spans, the number of failed requests is not known.
+  const hasStatus = names.has('status_code');
+  withSpans(graph).forEach((s) => {
     const rate = sumOf(s, requests);
-    if (rate) {
-      services.set(s.id, { ...s, rate, failed: sumOf(s, failedRequests), requestSpans: true });
+    if (!rate) {
+      return;
+    }
+    const failed = sumOf(s, failedRequests);
+    if (s.rate === null) {
+      services.set(s.id, { ...s, rate, failed, requestSpans: true });
+    } else if (hasStatus) {
+      services.set(s.id, { ...s, failed: s.rate * Math.min(1, failed / rate), ownErrors: true });
     }
   });
   return { ...graph, services };

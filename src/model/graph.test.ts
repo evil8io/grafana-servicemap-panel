@@ -9,6 +9,7 @@ import {
   NO_TABLES,
   problemOrigins,
   Row,
+  shortHosts,
   Tables,
   toggleGroup,
   withRecent,
@@ -48,6 +49,24 @@ describe('buildServiceGraph', () => {
     expect(named(graph, 'cart')).toMatchObject({ rate: 4, failed: 0.4, kind: 'service' });
     expect(named(graph, 'web')).toMatchObject({ rate: null, out: 3 });
     expect(graph.calls).toHaveLength(2);
+  });
+
+  it('puts a host with a short name in the namespace of its caller only when it is a service there', () => {
+    const database = { connection_type: 'database' };
+    const total = [
+      row('shop/cart', 'postgres', 1, database),
+      row('blog/api', 'postgres', 2, database),
+      row('shop/cart', 'db.example.com', 1, database),
+      row('shop/cart', 'kafka', 1, { connection_type: 'messaging_system' }),
+    ];
+    expect(shortHosts(total)).toEqual(['blog/postgres', 'shop/postgres']);
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], new Set(['shop/postgres']));
+    const found = [...graph.services.values()].filter((s) => s.name === 'postgres');
+    const titles = (s: (typeof found)[0]) => s.path.map((id) => graph.groups.get(id)!.title);
+    expect(found.map((s) => [titles(s), s.kind, s.rate, s.callerNamespace])).toEqual([
+      [['eu', 'shop'], 'database', 1, 'shop'],
+      [['Databases'], 'database', 2, undefined],
+    ]);
   });
 
   it('nests the groups in the order of the labels', () => {

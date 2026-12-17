@@ -78,7 +78,25 @@ export const errorLevel = (s: Changed, limits: Limits) => {
 export const levelOf = (s: Changed, limits: Limits) => Math.max(errorLevel(s, limits), slowLevel(s, limits));
 export const hasProblem = (s: Changed, limits: Limits) => severity(s, limits) > 1 || levelOf(s, limits) > 1;
 
-export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGraph {
+/** The name of a Kubernetes Service without its namespace. */
+const SHORT_HOST = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+const shortHost = (row: Row) => {
+  const namespace = text(row.client_service_namespace);
+  const isShort = row.connection_type !== 'messaging_system' && SHORT_HOST.test(text(row.server));
+  return isShort && namespace && !text(row.server_service_namespace) ? `${namespace}/${row.server}` : undefined;
+};
+/**
+ * The hosts with a short name, as "namespace of the caller/name". In Kubernetes, such a name belongs to a service in the
+ * namespace of the caller. But it can also be another name, for example "postgresql" for a database outside the cluster.
+ */
+export const shortHosts = (rows: Row[]) => [...new Set(rows.flatMap((row) => shortHost(row) ?? []))].sort();
+
+/** The set "local" contains the short hosts that are services in the namespace of their callers. */
+export function buildServiceGraph(
+  tables: Tables,
+  groupBy: string[],
+  local: ReadonlySet<string> = new Set()
+): ServiceGraph {
   const services = new Map<string, Service>();
   const groups = new Map<string, Group>();
 
@@ -140,6 +158,20 @@ export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGra
         : type === 'database' || databases.has(pair(row))
           ? 'database'
           : 'external';
+    if (local.has(shortHost(row) ?? '')) {
+      const own = labels.map(({ label }) => ({
+        label,
+        value: label.includes('namespace') || LOCATION.test(label) ? text(row[`client_${label}`]) : '',
+      }));
+      const callerNamespace = text(row.client_service_namespace);
+      return {
+        ...known,
+        namespace: callerNamespace,
+        labels: own,
+        kind: kind === 'database' ? kind : ('host' as Kind),
+        callerNamespace,
+      };
+    }
     const host = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
     if (host && kind !== 'broker') {
       // The DNS name of a Kubernetes Service contains the namespace.
@@ -181,6 +213,7 @@ export function buildServiceGraph(tables: Tables, groupBy: string[]): ServiceGra
         long: false,
         out: 0,
         identities: [],
+        ...('callerNamespace' in d ? { callerNamespace: d.callerNamespace } : {}),
         path: addGroups(path.length || !groupBy.length ? path : [{ label: '', value: 'Without a group' }]),
       };
       services.set(id, service);

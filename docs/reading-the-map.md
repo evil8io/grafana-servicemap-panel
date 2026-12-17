@@ -22,6 +22,8 @@ Logos show the programming language of a service, the type of a database, or the
 
 Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over. In a time range of more than an hour, the average is from the last hour.
 
+The errors of a service come from its own spans, if you have span metrics with the status of the span. The errors of a line are the errors that the caller sees. The two can differ: for a caller, a timeout, HTTP 404, and HTTP 409 are also errors. If only the callers see errors, the side panel says so.
+
 A database does not send traces, so its callers measure its errors and latency. If only one of several callers has the problem, "start here" marks this caller and not the database. This works only if all callers use the same name for the database.
 
 By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
@@ -79,5 +81,5 @@ With a Tempo data source, a focus with more than one step shows only services fr
 - A line between two closed groups combines several relations. Its latency is the highest p95 of these relations.
 - A service with fewer than 10 calls in the last 5 minutes is not marked as slower, because a single call would change the result. With "Average", the limit is 10 calls in the time range.
 - "Ignore calls longer than" applies only to the latency. Throughput and errors still count long calls.
-- Databases and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller.
+- Databases and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller. The same applies to a short name such as `postgres`, if `target_info` has a service with this name in the namespace of the caller.
 - Repeated panels share one view, because Grafana gives them the same panel ID.
