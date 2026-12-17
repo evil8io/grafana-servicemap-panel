@@ -449,13 +449,50 @@ export function compareGraphs(now: ServiceGraph, earlier: ServiceGraph, seconds:
   };
 }
 
+/** A healthy caller with a smaller share of the calls does not show that a service is healthy. */
+const MIN_SHARE = 0.05;
+
+/**
+ * The callers of a service without spans. Only the callers measure such a service, so a problem that only some of them
+ * have is probably not a problem of the service.
+ */
+export function comparedCallers(
+  service: Service,
+  graph: ServiceGraph,
+  limits: Limits,
+  problem: { errors: boolean; slow: boolean }
+) {
+  const calls = graph.calls.filter((c) => c.target === service.id && c.source !== service.id && c.rate);
+  const total = calls.reduce((sum, c) => sum + c.rate!, 0);
+  return (
+    calls
+      .filter((c) => problem.errors || c.change?.earlier)
+      // The errors of a few calls do not show if the caller has the problem.
+      .filter((c) => !c.quiet || !c.failed)
+      .map((c) => {
+        const before = c.change?.earlier?.p95;
+        return {
+          service: graph.services.get(c.source)!,
+          share: c.rate! / total,
+          // Each caller can have only a few calls, so the number of calls does not count here.
+          affected:
+            (problem.errors && severity(c, limits) > 1) ||
+            (problem.slow &&
+              (slowLevel(c, limits) > 1 || (c.p95 !== null && !!before && c.p95 >= before * limits.slow))),
+        };
+      })
+      .filter((c) => c.affected || c.share >= MIN_SHARE)
+  );
+}
+
 /** The map marks only the most probable causes. With more marks, a user does not know where to start. */
 export const MAX_ORIGINS = 3;
 
 /**
  * The services where a problem starts, with the most probable cause first. Such a service has a problem, but it does not
  * call another service with a problem. New problems are more important than problems that were there before, and critical
- * problems are more important than warnings. The less important problems count only without more important ones.
+ * problems are more important than warnings. The less important problems count only without more important ones. For a
+ * database, the problem starts in the caller if the other callers do not have the problem.
  */
 export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
   const others = graph.calls.filter((c) => c.source !== c.target);
@@ -485,9 +522,15 @@ export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
       // The number of calls per second with the problem.
       const impact = own.reduce((sum, c) => sum + (errors ? c.failed : (c.rate ?? 0)), 0);
       const level = Math.max(...own.map((c) => levelOf(c, limits)));
-      return { service: graph.services.get(id)!, kind, isNew: compared ? fresh : undefined, impact, level };
+      const target = graph.services.get(id)!;
+      const callers =
+        target.kind === 'service' ? [] : comparedCallers(target, graph, limits, { errors, slow: !errors });
+      const affected = callers.filter((c) => c.affected);
+      const service = affected.length === 1 && callers.length > 1 ? affected[0].service : target;
+      return { service, kind, isNew: compared ? fresh : undefined, impact, level };
     })
     .sort((a, b) => b.level - a.level || b.impact - a.impact)
+    .filter((x, i, all) => all.findIndex((y) => y.service === x.service) === i)
     .slice(0, MAX_ORIGINS)
     .map(({ service, kind, isNew }) => ({ service, kind, isNew }));
 }

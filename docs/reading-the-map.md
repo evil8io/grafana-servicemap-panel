@@ -22,6 +22,8 @@ Logos show the programming language of a service, the type of a database, or the
 
 Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over. In a time range of more than an hour, the average is from the last hour.
 
+A database does not send traces, so its callers measure its errors and latency. If only one of several callers has the problem, "start here" marks this caller and not the database. This works only if all callers use the same name for the database.
+
 By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
 
 If there is no data from one day earlier, the map uses the start of your data instead. The text at the bottom of the map shows the comparison.
