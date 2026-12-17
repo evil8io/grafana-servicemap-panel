@@ -161,6 +161,7 @@ If the alert also has `service_namespace` or a label that you group by, that lab
 - The slowest operations also come from Tempo. The text of a database query is visible if the spans have `db.query.text` or `db.statement`.
 - A service opens in Traces Drilldown. A relation opens in Explore, because Traces Drilldown cannot search by caller and callee.
 - Links search only in the group of the service, if the traces have the same attributes as the metrics.
+- The links and the searches ask for the latest traces. This needs Tempo 2.8 or later. The editor in Explore can show a warning for `nestedSetParent`, but Tempo accepts it.
 
 ## Logs
 

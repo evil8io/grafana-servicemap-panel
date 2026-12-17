@@ -4,7 +4,7 @@ import { lastValueFrom } from 'rxjs';
 import { Row } from '../model/graph';
 import { TraceSearch } from '../model/exceptions';
 import { inPath, normal } from '../model/names';
-import { withoutSplitNames } from '../model/traceql';
+import { latest, withoutSplitNames } from '../model/traceql';
 import { cached } from './cache';
 
 export interface Source {
@@ -116,7 +116,7 @@ export function searchTraces(
   spans = 5
 ): Promise<TraceSearch> {
   const params = new URLSearchParams({
-    q: withoutSplitNames(q),
+    q: withoutSplitNames(latest(q)),
     start: String(Math.floor(range.from.valueOf() / 1000)),
     end: String(Math.ceil(range.to.valueOf() / 1000)),
     limit: String(limit),
