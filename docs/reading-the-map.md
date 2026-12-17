@@ -51,6 +51,8 @@ For a slow service, the side panel shows:
 
 Databases, message brokers, and external systems usually do not send traces. Their values come from the services that call them. If such a system is slow, the side panel compares its callers: if all of them see the problem, the system itself is the likely cause. If only one does, look at that caller and the network between them. The panel also links to the logs of the callers.
 
+For a message broker, the map shows the messages that the producers send, without a latency. The consumers have their own line from the producer.
+
 ## Filters
 
 Filters and "Only matches" follow the same rule: the map keeps the services that match and their direct callers and callees. Neighbors that do not match have a lighter card. "Only problems" keeps the calls with a problem and the services on both ends. The text at the bottom of the map shows how many services are visible.

@@ -129,6 +129,8 @@ export interface Service extends Stats {
   out: number;
   path: string[];
   identities: Identity[];
+  /** The values of this message broker are from the spans of the producers. They do not contain a latency. */
+  producerSpans?: boolean;
   change?: Change;
   /** The complete time range, when the other values are from the last minutes. */
   average?: Stats;

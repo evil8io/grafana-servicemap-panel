@@ -35,7 +35,8 @@ const ROOT = 'nestedSetParent < 0';
 
 const peer = (target: Service, peerAttributes: string[]) => {
   const names = [...new Set(target.identities.map((i) => i.name))];
-  const list = peerAttributes.flatMap((a) => names.map((n) => `span.${a} = ${quote(n)}`));
+  const system = target.kind === 'broker' ? ['messaging.system'] : [];
+  const list = [...new Set([...peerAttributes, ...system])].flatMap((a) => names.map((n) => `span.${a} = ${quote(n)}`));
   return list.length ? `(${list.join(' || ')})` : '';
 };
 
