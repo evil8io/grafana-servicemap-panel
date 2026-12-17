@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.5.0...v0.6.0) (2026-12-17)
+
+
+### Features
+
+* parse the logs of the links to Explore as JSON and logfmt ([#32](https://github.com/evil8io/grafana-servicemap-panel/issues/32)) ([de74210](https://github.com/evil8io/grafana-servicemap-panel/commit/de74210cf63da406a8b983b56cc59e4e23b4aa7f))
+* take the errors of a service from its own spans and place short host names ([#34](https://github.com/evil8io/grafana-servicemap-panel/issues/34)) ([d89942e](https://github.com/evil8io/grafana-servicemap-panel/commit/d89942e48e9c39e53d84377e58d2032b71f25b05))
+
 ## [0.5.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.4.0...v0.5.0) (2026-12-17)
 
 
