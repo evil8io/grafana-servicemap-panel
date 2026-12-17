@@ -59,7 +59,7 @@ describe('buildServiceGraph', () => {
       row('shop/cart', 'db.example.com', 1, database),
       row('shop/cart', 'kafka', 1, { connection_type: 'messaging_system' }),
     ];
-    expect(shortHosts(total)).toEqual(['blog/postgres', 'shop/postgres']);
+    expect(shortHosts(total)).toEqual(['blog/postgres', 'shop/kafka', 'shop/postgres']);
     const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], new Set(['shop/postgres']));
     const found = [...graph.services.values()].filter((s) => s.name === 'postgres');
     const titles = (s: (typeof found)[0]) => s.path.map((id) => graph.groups.get(id)!.title);
@@ -133,6 +133,19 @@ describe('buildServiceGraph', () => {
         ['kafka', 'broker'],
       ]);
     }
+  });
+
+  it('shows a message broker with spans of its own one time, in its namespace', () => {
+    const total = [
+      row('user', 'shop/nats', 1, { connection_type: 'virtual_node' }),
+      row('shop/cart', 'nats', 5, { connection_type: 'messaging_system' }),
+      row('blog/api', 'nats.shop.svc.cluster.local', 2, { connection_type: 'messaging_system' }),
+    ];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], new Set(['shop/nats']));
+    const found = [...graph.services.values()].filter((s) => s.name === 'nats');
+    expect(found.map((s) => [s.kind, s.rate, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
+      ['broker', 8, 'eu', 'shop'],
+    ]);
   });
 
   it('puts a database in Kubernetes in the cluster of its caller', () => {

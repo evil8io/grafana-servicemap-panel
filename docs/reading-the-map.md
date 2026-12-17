@@ -81,5 +81,5 @@ With a Tempo data source, a focus with more than one step shows only services fr
 - A line between two closed groups combines several relations. Its latency is the highest p95 of these relations.
 - A service with fewer than 10 calls in the last 5 minutes is not marked as slower, because a single call would change the result. With "Average", the limit is 10 calls in the time range.
 - "Ignore calls longer than" applies only to the latency. Throughput and errors still count long calls.
-- Databases and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller. The same applies to a short name such as `postgres`, if `target_info` has a service with this name in the namespace of the caller.
+- Databases, message brokers, and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller. The same applies to a short name such as `postgres`, if `target_info` has a service with this name in the namespace of the caller.
 - Repeated panels share one view, because Grafana gives them the same panel ID.
