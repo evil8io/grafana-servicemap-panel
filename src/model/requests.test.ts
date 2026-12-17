@@ -1,6 +1,7 @@
-import { buildServiceGraph, markStopped, NO_TABLES, Row } from './graph';
+import { withUsualMessages } from './consumers';
+import { buildServiceGraph, compareGraphs, markStopped, NO_TABLES, problemOrigins, Row, withRecent } from './graph';
 import { namesOf } from './names';
-import { addMissingConsumers, addRelations, requestQueries, withRequests } from './requests';
+import { addRelations, requestQueries, withRequests } from './requests';
 import { focusChoices, servicesOfJob } from './scope';
 
 const groupBy = ['cluster', 'service_namespace'];
@@ -84,26 +85,47 @@ describe('addRelations', () => {
   });
 });
 
-describe('addMissingConsumers', () => {
+describe('withUsualMessages', () => {
   const messages = { connection_type: 'messaging_system' };
   const build = (total: Row[]) => buildServiceGraph({ ...NO_TABLES, total }, groupBy);
   const broker = row('api', 'nats', 5, { ...virtual, ...messages });
-  const earlier = build([broker, row('api', 'worker', 5, messages)]);
+  const now = build([broker]);
+  const STEP = 10;
+  const series = (server: string, values: number[]) => {
+    const { value, ...labels } = row('api', server, 0, messages);
+    return { labels: labels as Record<string, string>, times: values.map((_, i) => i * STEP), values };
+  };
+  const stopped = (graph: typeof now, ...list: Array<ReturnType<typeof series>>) =>
+    [...markStopped(withUsualMessages(graph, list, groupBy, STEP), 300).services.values()]
+      .filter((s) => s.stopped)
+      .map((s) => s.name);
 
-  it('adds a consumer that does not receive messages any more', () => {
-    const next = addMissingConsumers(build([broker]), earlier);
-    expect(named(next, 'worker')).toMatchObject({ rate: 0, average: { rate: 5 } });
+  it('finds a consumer that stopped before the time range', () => {
+    const next = withUsualMessages(now, [series('worker', [0, 4, 6, 0, 0])], groupBy, STEP);
+    expect(next.calls.find((c) => c.messages)).toMatchObject({ rate: 0, usual: { rate: 5, last: 20 } });
     expect(next.groups.get(named(next, 'worker').path[1])!.services).toEqual([
       named(next, 'api').id,
       named(next, 'worker').id,
     ]);
-    const stopped = markStopped(next, 300);
-    expect([...stopped.services.values()].filter((s) => s.stopped).map((s) => s.name)).toEqual(['worker']);
+    expect(stopped(now, series('worker', [0, 4, 6, 0, 0]))).toEqual(['worker']);
+    const marked = markStopped(compareGraphs(next, now, 300), 300);
+    expect(named(marked, 'worker').change?.isNew).toBe(false);
+    const limits = { warning: 1, critical: 5, slow: 1.5, verySlow: 3 };
+    expect(problemOrigins(marked, limits).map((o) => [o.service.name, o.kind])).toEqual([['worker', 'traffic']]);
   });
 
-  it('does not add a consumer that has a replacement', () => {
+  it('uses the usual rate when the average is low', () => {
+    const recent = build([broker]);
+    const average = withRecent(build([broker, row('api', 'worker', 0.01, messages)]), recent);
+    expect(stopped(average)).toEqual([]);
+    expect(stopped(average, series('worker', [4, 4, 0, 0, 0]))).toEqual(['worker']);
+  });
+
+  it('does not mark a consumer with a replacement', () => {
     const renamed = build([broker, row('api', 'worker-v2', 5, messages)]);
-    expect(addMissingConsumers(renamed, earlier)).toBe(renamed);
+    expect(stopped(renamed, series('worker', [4, 4, 0, 0]), series('worker-v2', [0, 0, 4, 4]))).toEqual([]);
+    // A consumer that was there before is not a replacement.
+    expect(stopped(renamed, series('worker', [4, 4, 0, 0]), series('worker-v2', [4, 4, 4, 4]))).toEqual(['worker']);
   });
 });
 

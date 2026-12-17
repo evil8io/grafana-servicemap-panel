@@ -48,6 +48,11 @@ describe('findings', () => {
     expect(lines[0]).toBe(
       'worker does not receive messages now, but cart still sends them. Before, it received 1.1 per second.'
     );
+    const usual = { rate: 2, last: 5 * MINUTE };
+    const calls = [{ ...call, average, usual }];
+    expect(findings(worker, { ...graph, services, calls }, undefined, limits, {}, text)[0]).toBe(
+      'worker does not receive messages since about minute 5, but cart still sends them. Before, it received 2.0 per second.'
+    );
   });
 
   it('explains the errors that only the callers see', () => {

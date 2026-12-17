@@ -11,12 +11,13 @@ import {
   withRecent,
 } from '../model/graph';
 import { producerQueries, Producers, producersOf, withProducers } from '../model/brokers';
+import { withUsualMessages } from '../model/consumers';
 import { candidates as hostCandidates, hostsOfJobs, hostsOfServices, KnownHosts } from '../model/hosts';
 import { jobOf } from '../model/links';
 import { byJob } from '../model/marks';
 import { label, Names, namesOf } from '../model/names';
-import { addMissingConsumers, requestQueries, withRequests } from '../model/requests';
-import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
+import { requestQueries, withRequests } from '../model/requests';
+import { both, latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
 import { candidates, metricSelector } from '../model/spanMetrics';
 import { Compare, Focus, ServiceGraph, ServiceMapOptions, View } from '../types';
 import { jobSelector, loadVersions } from './useMarks';
@@ -204,6 +205,35 @@ async function startOfData(source: Source, range: TimeRange, matchers: string[])
   return offset >= 2 * RECENT_SECONDS ? { seconds: RECENT_SECONDS, offset } : undefined;
 }
 
+const CONSUMER_STEP = 600;
+/** The messages of each consumer in the last day show the consumers that stopped, also long before the time range. */
+async function withStopped(
+  graph: ServiceGraph,
+  source: Source,
+  range: TimeRange,
+  matchers: string[],
+  groupBy: string[],
+  names: Names
+): Promise<ServiceGraph> {
+  const load = async () => {
+    const messages = both(matchers, ['connection_type="messaging_system"']);
+    const { received } = await query(
+      source,
+      { ...range, from: dateTime(range.to.valueOf() - DAY * 1000) },
+      {
+        received: `${sumRate('total', messages, { range: `${CONSUMER_STEP}s` }, sideLabels(names, groupBy).both)} > 0`,
+      },
+      { points: DAY / CONSUMER_STEP }
+    );
+    return toSeries(received);
+  };
+  const series = await cached(['consumers', source, matchers, groupBy], range, load).catch(() => []);
+  const consumers = series.filter(
+    (s) => s.labels.server_service_namespace || groupBy.some((l) => s.labels[`server_${l}`])
+  );
+  return withUsualMessages(graph, consumers, groupBy, CONSUMER_STEP * 1000);
+}
+
 interface Period {
   seconds: number;
   /** Seconds between the end of the period and the end of the time range. */
@@ -338,7 +368,9 @@ export function useServiceMap(
       }
       const found = periods.filter((p) => p !== undefined);
       const old = found.length ? normalOf(found) : undefined;
-      const graph = found.reduce((g, p) => addMissingConsumers(g, p.graph), loadedGraph);
+      const graph = loadedGraph.calls.length
+        ? await withStopped(loadedGraph, source, range, matchers, groupBy, loaded.names)
+        : loadedGraph;
       const missing = compare !== 'off' && !noVersion && !old && graph.calls.length > 0;
       return {
         graph: old ? compareGraphs(graph, old, recent && last ? last : seconds) : graph,

@@ -153,6 +153,8 @@ export interface Call extends Stats {
   fromTraces?: boolean;
   /** The target consumes messages of the source. */
   messages?: boolean;
+  /** The rate in the last day, and the time of the last messages, for a consumer that does not receive them now. */
+  usual?: { rate: number; last: number };
   change?: Change;
   average?: Stats;
 }

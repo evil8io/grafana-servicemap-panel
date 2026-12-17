@@ -435,7 +435,7 @@ const MIN_FAILED = 3;
 const MIN_CALLS = 10;
 
 /**
- * Marks the consumers that received messages on average, but do not receive them in the last minutes, although a producer
+ * Marks the consumers that usually receive messages, but do not receive them in the last minutes, although a producer
  * still sends messages to a broker. Such a consumer does not create spans, so nothing else on the map shows its problem.
  * A callee with HTTP or gRPC does not need this, because its callers see errors.
  */
@@ -445,17 +445,24 @@ export function markStopped(graph: ServiceGraph, seconds: number): ServiceGraph 
       .filter((c) => graph.services.get(c.target)!.kind === 'broker' && c.rate && c.rate >= (c.average?.rate ?? 0) / 2)
       .map((c) => c.source)
   );
-  const missing = (c: Call) => c.rate === 0 && (c.average?.rate ?? 0) * seconds >= MIN_CALLS && sends.has(c.source);
+  const missing = (c: Call) =>
+    c.rate === 0 && (c.usual?.rate ?? c.average?.rate ?? 0) * seconds >= MIN_CALLS && sends.has(c.source);
   const incoming = graph.calls.filter((c) => c.messages);
   const stopped = new Set(incoming.filter(missing).map((c) => c.target));
   incoming.filter((c) => c.rate).forEach((c) => stopped.delete(c.target));
   if (!stopped.size) {
     return graph;
   }
+  // The earlier period can be after the last messages. The consumer is not new then.
+  const mark = <T extends Changed>(s: T): T => ({
+    ...s,
+    stopped: true,
+    ...(s.change ? { change: { ...s.change, isNew: false } } : {}),
+  });
   return {
     ...graph,
-    services: new Map([...graph.services].map(([id, s]) => [id, stopped.has(id) ? { ...s, stopped: true } : s])),
-    calls: graph.calls.map((c) => (c.messages && stopped.has(c.target) && missing(c) ? { ...c, stopped: true } : c)),
+    services: new Map([...graph.services].map(([id, s]) => [id, stopped.has(id) ? mark(s) : s])),
+    calls: graph.calls.map((c) => (c.messages && stopped.has(c.target) && missing(c) ? mark(c) : c)),
   };
 }
 
@@ -579,7 +586,10 @@ export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
       const stopped = !!graph.services.get(id)!.stopped;
       const kind: ProblemKind = stopped ? 'traffic' : errors ? 'errors' : 'latency';
       // The number of calls per second with the problem.
-      const impact = own.reduce((sum, c) => sum + ((stopped ? c.average?.rate : errors ? c.failed : c.rate) ?? 0), 0);
+      const impact = own.reduce(
+        (sum, c) => sum + ((stopped ? (c.usual?.rate ?? c.average?.rate) : errors ? c.failed : c.rate) ?? 0),
+        0
+      );
       const level = Math.max(...own.map((c) => levelOf(c, limits)));
       const target = graph.services.get(id)!;
       const callers =

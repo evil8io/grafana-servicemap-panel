@@ -90,9 +90,10 @@ export function findings(
   } else if (service.stopped) {
     const stopped = graph.calls.filter((c) => c.target === service.id && c.stopped);
     const producers = stopped.map((c) => graph.services.get(c.source)!.name).join(' and ');
-    const rate = sum(stopped, (c) => c.average?.rate ?? 0);
+    const rate = sum(stopped, (c) => c.usual?.rate ?? c.average?.rate ?? 0);
+    const last = Math.max(...stopped.map((c) => c.usual?.last ?? 0));
     lines.push(
-      `${service.name} does not receive messages now, but ${producers} still sends them. Before, it received ${rate.toFixed(rate < 1 ? 2 : 1)} per second.`,
+      `${service.name} does not receive messages${last ? ` since about ${text.clock(last)}` : ' now'}, but ${producers} still sends them. Before, it received ${rate.toFixed(rate < 1 ? 2 : 1)} per second.`,
       'A consumer that lost its connection to the broker often reports this only in its logs.'
     );
   } else if (marks?.origin) {
