@@ -199,7 +199,7 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       path: 'minRate',
       name: 'Ignore problems below',
       description:
-        'In requests per second. Errors and latency of a service with fewer requests are not marked. 0 marks all.',
+        'In requests per second. A service with fewer requests is marked only when most of them fail. 0 marks all.',
       category: values,
       defaultValue: 1,
       settings: { min: 0 },

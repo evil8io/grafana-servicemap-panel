@@ -12,7 +12,7 @@
 | Person                                      | Calls from clients that do not send traces, such as browsers        |
 | Wide line                                   | More calls                                                          |
 
-A service with fewer than 1 request per second does not get a color, also when all its requests fail. With so few requests, a few failed calls look like a problem. The last 5 minutes and the average must both reach this limit. For a small system, set a lower limit in the panel option "Ignore problems below". With 0, the map marks all services.
+With few requests, a few failed calls look like a problem. So a service with fewer than 1 request per second gets a color only if most of its requests fail: at least 50 %, and at least 20 requests in the last 5 minutes. The last 5 minutes and the average must both reach the limit of 1 request per second. For a small system, set a lower limit in the panel option "Ignore problems below". With 0, the map marks all services.
 
 You can change the limits in the panel options. The question mark on the map opens this legend.
 
