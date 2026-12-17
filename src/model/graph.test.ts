@@ -266,6 +266,16 @@ describe('problemOrigins', () => {
     ).toEqual(['mail', 'db']);
   });
 
+  it('reports a slowdown when only the callers of a slow service see errors', () => {
+    const total = [row('a/web', 'a/api', 10)];
+    const p95 = (value: number) => ({ serviceP95: [row('a/web', 'a/api', value)] });
+    const now = build(total, { failed: [row('a/web', 'a/api', 2)], ...p95(5) });
+    const api = named(now, 'api');
+    now.services.set(api.id, { ...api, failed: 0, ownErrors: true });
+    const [origin] = problemOrigins(compareGraphs(now, build(total, p95(0.1)), 300), limits);
+    expect([origin.service.name, origin.kind]).toEqual(['api', 'latency']);
+  });
+
   it('ignores services with few requests', () => {
     const total = [...Array(20).keys()].map((x) => row(`a/web${x}`, 'a/busy', 0.06));
     total.push(row('a/web0', 'a/rare', 0.05));
