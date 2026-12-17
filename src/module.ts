@@ -258,13 +258,13 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
       path: 'assistant',
       name: 'Explain with AI',
       description:
-        'Adds a button that sends the data on screen to Grafana Assistant. This can include exception messages, stack traces, and database queries.',
+        'Adds a button that sends the data on screen to Grafana Assistant. This can include error messages, stack traces, and database queries.',
       category: details,
       defaultValue: 'on',
       settings: {
         options: [
           { value: 'on', label: 'On' },
-          { value: 'withoutExceptions', label: 'Without exceptions' },
+          { value: 'withoutExceptions', label: 'Without error messages' },
           { value: 'off', label: 'Off' },
         ],
       },

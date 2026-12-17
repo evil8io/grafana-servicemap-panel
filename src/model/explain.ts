@@ -93,11 +93,11 @@ const details = (f: Facts) => ({
   ...(f.errors?.length ? { mostFrequentErrors: f.errors.map((e) => ({ ...e, rate: round(e.rate) })) } : {}),
   ...(f.exceptions?.length
     ? {
-        exceptionsInTheLatest100Traces: f.exceptions.slice(0, 5).map((e) => ({
+        errorsInTheLatest100Traces: f.exceptions.slice(0, 5).map((e) => ({
           type: e.type,
           message: e.message,
           stacktrace: e.stacktrace.slice(0, MAX_STACK),
-          spans: e.count,
+          traces: e.count,
           latestTraceId: e.traceId,
         })),
       }

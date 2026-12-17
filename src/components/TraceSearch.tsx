@@ -23,7 +23,7 @@ export function useTraceSearch(range: TimeRange, ready: boolean, failing: boolea
   const [complete, setComplete] = useState(false);
   const [exceptions, slow] = [asked || failing, asked || isSlow];
   const part = searchRange(range);
-  const missing = [exceptions ? '' : 'exceptions', slow ? '' : 'slowest operations'].filter(Boolean).join(' and ');
+  const missing = [exceptions ? '' : 'errors', slow ? '' : 'slowest operations'].filter(Boolean).join(' and ');
   return {
     range: complete ? range : part,
     exceptions: ready && exceptions,
