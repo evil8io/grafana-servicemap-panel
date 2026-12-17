@@ -558,7 +558,8 @@ export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
   return deepest(graph, calls)
     .map((id) => {
       const own = calls.filter((c) => c.target === id);
-      const errors = own.some((c) => errorLevel(c, limits) > 1);
+      // The callers of a slow service can report timeouts. The service itself then does not have errors.
+      const errors = own.some((c) => errorLevel(c, limits) > 1) && errorLevel(graph.services.get(id)!, limits) > 1;
       const kind: ProblemKind = errors ? 'errors' : 'latency';
       // The number of calls per second with the problem.
       const impact = own.reduce((sum, c) => sum + (errors ? c.failed : (c.rate ?? 0)), 0);
