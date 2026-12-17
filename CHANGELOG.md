@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.0...v0.7.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* hide the hosts that are not in the same traces as the focus ([#41](https://github.com/evil8io/grafana-servicemap-panel/issues/41)) ([8723b29](https://github.com/evil8io/grafana-servicemap-panel/commit/8723b29ca3e960f7d3b7827c47bd68ee864ec795))
+
 ## [0.7.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.6.2...v0.7.0) (2026-12-17)
 
 
