@@ -4,6 +4,7 @@ import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Button, Icon, LinkButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { Source } from '../data/api';
 import { TimeShare } from '../data/useDetails';
+import { TraceInfo } from '../model/exceptions';
 import { SlowOperation } from '../model/slow';
 import { timeText } from './format';
 import { TraceLogs } from './TraceLogs';
@@ -23,7 +24,7 @@ export function SlowOperations({
   logs?: Source;
   range: TimeRange;
   limit: number;
-  traceUrl: (traceId: string) => string;
+  traceUrl: (trace: TraceInfo) => string;
   allUrl: string;
 }) {
   const s = useStyles2(styles);
@@ -59,7 +60,7 @@ export function SlowOperations({
             </span>
           </div>
           <div className={s.links}>
-            <LinkButton size="sm" variant="secondary" icon="search" href={traceUrl(x.traceId)} target="_blank">
+            <LinkButton size="sm" variant="secondary" icon="search" href={traceUrl(x.trace)} target="_blank">
               Open slowest trace
             </LinkButton>
             <TraceLogs logs={logs} range={range} trace={x.trace} />

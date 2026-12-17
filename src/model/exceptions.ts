@@ -15,6 +15,8 @@ export interface Exception {
 /** The facts about a trace that a search for its logs needs. */
 export interface TraceInfo {
   id: string;
+  /** The span that the search found. */
+  span?: string;
   time: number;
   /** Milliseconds. */
   duration: number;
@@ -31,16 +33,23 @@ export interface TraceSearch {
     durationMs?: number;
     serviceStats?: Record<string, unknown>;
     spanSets?: Array<{
-      spans?: Array<{ name?: string; startTimeUnixNano: string; durationNanos?: string; attributes?: Attribute[] }>;
+      spans?: Array<{
+        spanID?: string;
+        name?: string;
+        startTimeUnixNano: string;
+        durationNanos?: string;
+        attributes?: Attribute[];
+      }>;
     }>;
   }>;
 }
 
 export const infoOf = (
   trace: NonNullable<TraceSearch['traces']>[number],
-  span: { startTimeUnixNano: string }
+  span: { spanID?: string; startTimeUnixNano: string }
 ): TraceInfo => ({
   id: trace.traceID,
+  span: span.spanID,
   time: Number(span.startTimeUnixNano) / 1e6,
   duration: trace.durationMs ?? 0,
   services: Object.keys(trace.serviceStats ?? {}),
@@ -68,7 +77,11 @@ export function groupExceptions(result: TraceSearch): Exception[] {
     (trace.spanSets ?? [])
       .flatMap((set) => set.spans ?? [])
       .map((span) => {
-        const value = (name: string) => span.attributes?.find((a) => a.key === name)?.value?.stringValue ?? '';
+        const value = (name: string) => {
+          const text = span.attributes?.find((a) => a.key === name)?.value?.stringValue;
+          // Tempo can return the text "nil" for an attribute that the span does not have.
+          return text && text !== 'nil' ? text : '';
+        };
         const [type, message] = [value('exception.type'), value('exception.message')];
         const status = !type && !message;
         return {

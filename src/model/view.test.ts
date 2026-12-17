@@ -112,6 +112,8 @@ describe('links', () => {
     );
     expect(url.pathname).toBe('/grafana/explore');
     expect(JSON.parse(url.searchParams.get('panes')!).map.queries[0].query).toBe('{ a = "b" }');
+    const span = new URL(`http://x${exploreUrl('', { uid: 't', type: 'tempo' }, { query: 'abc' }, 1, 2, 'def')}`);
+    expect(JSON.parse(span.searchParams.get('panes')!).map.panelsState).toEqual({ trace: { spanId: 'def' } });
   });
 
   it('opens the logs with the labels that Loki has', () => {
@@ -187,6 +189,17 @@ describe('exceptions', () => {
     expect(exceptionQuery(redis as unknown as Service, errors[0], ['peer.service'], attributesOf([]))).toBe(
       '{ (kind = client || kind = producer) && (span.peer.service = "redis") && status = error && statusMessage =~ "(?s)read timed out after .* ms" }'
     );
+  });
+
+  it('finds the last span with an error, so that a link can open it', () => {
+    const text = { statusMessage: 'timeout' };
+    const spans = [
+      { ...spanOf(1, text), spanID: 'server' },
+      { ...spanOf(2, { ...text, 'error.type': 'nil' }), spanID: 'client' },
+    ];
+    expect(groupExceptions({ traces: [{ traceID: 'a', spanSets: [{ spans }] }] })).toMatchObject([
+      { type: '', traceId: 'a', trace: { id: 'a', span: 'client' } },
+    ]);
   });
 
   it('groups messages that differ only in the values of JSON', () => {

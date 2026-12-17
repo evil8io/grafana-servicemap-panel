@@ -280,13 +280,14 @@ function CustomLinks({
   );
 }
 
-const tracesUrl = (traces: Source, range: TimeRange, q: string) =>
+const tracesUrl = (traces: Source, range: TimeRange, q: string, spanId?: string) =>
   exploreUrl(
     config.appSubUrl ?? '',
     traces,
     { queryType: 'traceql', query: withoutSplitNames(q), limit: 50, tableType: 'traces' },
     range.from.valueOf(),
-    range.to.valueOf()
+    range.to.valueOf(),
+    spanId
   );
 
 function TraceLinks({ all, errors, slow }: { all: string; errors: string; slow?: string }) {
@@ -442,7 +443,7 @@ function Exceptions({
             <LinkButton
               size="sm"
               variant="secondary"
-              href={tracesUrl(traces, range, x.traceId)}
+              href={tracesUrl(traces, range, x.traceId, x.trace.span)}
               target="_blank"
               tooltip={dateTimeFormat(x.time, { timeZone })}
             >
@@ -650,7 +651,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
           logs={c.logs}
           range={c.range}
           limit={limit}
-          traceUrl={(id) => tracesUrl(c.traces!, c.range, id)}
+          traceUrl={(trace) => tracesUrl(c.traces!, c.range, trace.id, trace.span)}
           allUrl={slowUrl}
         />
       )}
@@ -988,7 +989,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
           logs={c.logs}
           range={c.range}
           limit={limit}
-          traceUrl={(id) => tracesUrl(c.traces!, c.range, id)}
+          traceUrl={(trace) => tracesUrl(c.traces!, c.range, trace.id, trace.span)}
           allUrl={slowUrl}
         />
       )}
