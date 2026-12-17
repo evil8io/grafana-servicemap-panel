@@ -65,7 +65,7 @@ export function exploreUrl(
       datasource: source.uid,
       queries: [{ refId: 'A', datasource: source, ...query }],
       range: { from: String(from), to: String(to) },
-      ...(spanId ? { panelsState: { trace: { spanId } } } : {}),
+      ...(spanId ? { panelsState: { trace: { spanId, expandSpan: true } } } : {}),
     },
   };
   return `${subUrl}/explore?schemaVersion=1&panes=${encodeURIComponent(JSON.stringify(panes))}`;

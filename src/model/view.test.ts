@@ -113,7 +113,9 @@ describe('links', () => {
     expect(url.pathname).toBe('/grafana/explore');
     expect(JSON.parse(url.searchParams.get('panes')!).map.queries[0].query).toBe('{ a = "b" }');
     const span = new URL(`http://x${exploreUrl('', { uid: 't', type: 'tempo' }, { query: 'abc' }, 1, 2, 'def')}`);
-    expect(JSON.parse(span.searchParams.get('panes')!).map.panelsState).toEqual({ trace: { spanId: 'def' } });
+    expect(JSON.parse(span.searchParams.get('panes')!).map.panelsState).toEqual({
+      trace: { spanId: 'def', expandSpan: true },
+    });
   });
 
   it('opens the logs with the labels that Loki has', () => {
