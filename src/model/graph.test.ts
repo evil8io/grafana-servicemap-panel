@@ -321,6 +321,9 @@ describe('compareGraphs', () => {
     expect(normalOf([period(4, 0.1), period(0.1, 3)]).calls).toMatchObject([{ rate: 10, failed: 0.1, p95: 0.1 }]);
     // A period with a few calls does not show the normal state.
     expect(normalOf([period(4, 3), period(0, 0.001, 0.01)]).calls).toMatchObject([{ failed: 4, p95: 3 }]);
+    // The calls of a period with many errors fail fast, which is not the normal latency.
+    expect(normalOf([period(0.1, 0.03), period(9, 0.002)]).calls).toMatchObject([{ failed: 0.1, p95: 0.03 }]);
+    expect(normalOf([period(9, 0.002)]).calls).toMatchObject([{ p95: null }]);
   });
 
   it('shows the last minutes and keeps the average', () => {

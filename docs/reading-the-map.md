@@ -26,7 +26,7 @@ The errors of a service come from its own spans, if you have span metrics with t
 
 A database does not send traces, so its callers measure its errors and latency. If only one of several callers has the problem, "start here" marks this caller and not the database. This works only if all callers use the same name for the database.
 
-By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
+By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. The latency of a period in which most calls failed does not count, because failed calls are often fast. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
 
 If there is no data from one day earlier, the map uses the start of your data instead. The text at the bottom of the map shows the comparison.
 

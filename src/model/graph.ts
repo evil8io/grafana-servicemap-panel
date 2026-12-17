@@ -371,6 +371,9 @@ export function withRecent(average: ServiceGraph, recent: ServiceGraph): Service
   };
 }
 
+/** With this share of errors, a service does not work. */
+const BROKEN_SHARE = 50;
+
 /**
  * The normal state of each service and each relation: the lowest share of errors and the lowest latency of the periods. A
  * problem that is in one of the periods is then not normal. The seconds are the length of each period.
@@ -381,7 +384,8 @@ export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }
     const usable = list.filter(({ s, seconds }) => enough(s, seconds));
     const all = (usable.length ? usable : list).map(({ s }) => s);
     const share = Math.min(...all.map((s) => errorShare(s) ?? 0));
-    const times = all.flatMap((s) => (s.p95 === null ? [] : [s.p95]));
+    // A service that does not work often fails fast. The latency of such a period is not normal.
+    const times = all.flatMap((s) => (s.p95 === null || (errorShare(s) ?? 0) >= BROKEN_SHARE ? [] : [s.p95]));
     const [first] = all;
     return {
       ...first,
@@ -407,7 +411,6 @@ export function normalOf(periods: Array<{ graph: ServiceGraph; seconds: number }
 }
 
 /** A service with few requests has a problem when at least this share and this number of its requests fail. */
-const BROKEN_SHARE = 50;
 const BROKEN_FAILED = 20;
 
 /**
