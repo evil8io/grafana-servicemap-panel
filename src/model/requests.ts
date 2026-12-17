@@ -88,7 +88,7 @@ export function addRelations(graph: ServiceGraph, rows: Row[], failedRows: Row[]
 }
 
 /** The groups of the other graph contain the added services. */
-function extend(graph: ServiceGraph, others: Map<string, Group>, added: Service[], calls: Call[]): ServiceGraph {
+export function extend(graph: ServiceGraph, others: Map<string, Group>, added: Service[], calls: Call[]): ServiceGraph {
   const services = new Map([...graph.services, ...added.map((s): [string, Service] => [s.id, s])]);
   const groups = new Map(graph.groups);
   const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
@@ -114,26 +114,4 @@ function extend(graph: ServiceGraph, others: Map<string, Group>, added: Service[
   return { services, groups, calls: [...graph.calls, ...calls] };
 }
 
-const NOTHING: Stats = { rate: 0, failed: 0, p95: null, long: false };
-
-/**
- * Adds the consumers of an earlier period that did not receive messages in the complete time range. Otherwise, a consumer
- * that failed long ago is not on the map. A producer with a new consumer probably has a replacement for the old one.
- */
-export function addMissingConsumers(graph: ServiceGraph, earlier: ServiceGraph): ServiceGraph {
-  const pair = (c: Call) => JSON.stringify([c.source, c.target]);
-  const consumers = (g: ServiceGraph) => new Map(g.calls.filter((c) => c.messages).map((c) => [pair(c), c]));
-  const [now, before] = [consumers(graph), consumers(earlier)];
-  const replaced = new Set([...now].filter(([key]) => !before.has(key)).map(([, c]) => c.source));
-  const missing = [...before]
-    .filter(([key, c]) => !now.has(key) && graph.services.has(c.source) && !replaced.has(c.source) && c.rate)
-    .map(([, c]): Call => ({ ...c, ...NOTHING, callerP95: null, average: { ...NOTHING, rate: c.rate } }));
-  if (!missing.length) {
-    return graph;
-  }
-  const targets = new Set(missing.map((c) => c.target));
-  const added = [...earlier.services.values()]
-    .filter((s) => targets.has(s.id) && !graph.services.has(s.id))
-    .map((s): Service => ({ ...s, ...NOTHING, out: 0, average: { ...NOTHING, rate: s.rate } }));
-  return extend(graph, earlier.groups, added, missing);
-}
+export const NOTHING: Stats = { rate: 0, failed: 0, p95: null, long: false };
