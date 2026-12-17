@@ -71,12 +71,7 @@ function useAsync<T>(key: string, load: () => Promise<T>) {
 export const serviceSelectors = (names: Names, s: Service) =>
   s.rate === null || s.requestSpans
     ? { side: 'client' as const, matchers: identitySelectors(names, 'client', s.identities) }
-    : { side: 'server' as const, matchers: serverSelectors(names, s) };
-/** The metrics do not contain the namespace of a host with a short name, so the namespace of its callers selects it. */
-const serverSelectors = (names: Names, s: Service) =>
-  both(identitySelectors(names, 'server', s.identities), [
-    s.callerNamespace ? `${label(names, 'client_service_namespace')}=${JSON.stringify(s.callerNamespace)}` : '',
-  ]);
+    : { side: 'server' as const, matchers: identitySelectors(names, 'server', s.identities) };
 
 interface Queries {
   rate: string;
@@ -365,8 +360,8 @@ export function useTimeShares(
   const names = metadata.names;
   const exprs: Record<string, string> = callees.length
     ? {
-        total: timeSpent('server', serverSelectors(names, service), window, metadata.latency),
-        calls: sumRate('total', serverSelectors(names, service), window),
+        total: timeSpent('server', identitySelectors(names, 'server', service.identities), window, metadata.latency),
+        calls: sumRate('total', identitySelectors(names, 'server', service.identities), window),
       }
     : {};
   callees.forEach(({ target }, i) => {

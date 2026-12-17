@@ -45,8 +45,9 @@ export interface CardProps extends Record<string, unknown> {
   found: boolean;
 }
 
+const ORIGIN_TEXT = { errors: 'Errors start', latency: 'Slowdown starts', traffic: 'Messages stopped' };
 export const originText = ({ kind, rank }: NonNullable<Marks['origin']>, group: boolean) =>
-  `${rank ? `${rank}. ` : ''}${kind === 'errors' ? 'Errors start' : 'Slowdown starts'} ${group ? 'inside' : 'here'}`;
+  `${rank ? `${rank}. ` : ''}${ORIGIN_TEXT[kind]} ${group ? 'inside' : 'here'}`;
 
 /** One icon for each type of event. The tooltip of the card contains the text. */
 function Badges({ card, far }: { card: CardData; far: boolean }) {

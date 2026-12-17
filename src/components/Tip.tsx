@@ -94,11 +94,17 @@ export function Tip({
 const fullName = (card: CardData | undefined, graph: ServiceGraph) =>
   card?.kind === 'group' && card.parent ? `${graph.groups.get(card.parent)?.title} / ${card.title}` : card?.title;
 
-function markTexts({ marks, kind, quiet }: CardData): string[] {
+const ORIGIN_TEXT = {
+  errors: 'The errors likely start',
+  latency: 'The slowdown likely starts',
+  traffic: 'A service stopped receiving messages',
+};
+
+function markTexts({ marks, kind, quiet, stopped }: CardData): string[] {
   return [
-    marks.origin
-      ? `The ${marks.origin.kind === 'errors' ? 'errors likely start' : 'slowdown likely starts'} ${kind === 'group' ? 'in this group' : 'here'}`
-      : '',
+    marks.origin && kind === 'group' ? `${ORIGIN_TEXT[marks.origin.kind]} in this group` : '',
+    marks.origin && kind !== 'group' && marks.origin.kind !== 'traffic' ? `${ORIGIN_TEXT[marks.origin.kind]} here` : '',
+    stopped ? 'Receives no messages, but the producer still sends them' : '',
     marks.entry ? `${rateText(marks.entry)} from clients without spans` : '',
     ...summarize(marks.events ?? []).map(
       ({ text, last }) => `${text}, last at ${dateTimeFormat(last.time, { format: 'HH:mm' })}`

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { dateTime, TimeRange } from '@grafana/data';
-import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, shortHosts, Tables, withRecent } from '../model/graph';
+import { buildServiceGraph, compareGraphs, normalOf, NO_TABLES, Row, Tables, withRecent } from '../model/graph';
 import { producerQueries, Producers, producersOf, withProducers } from '../model/brokers';
+import { candidates as hostCandidates, KnownHosts, knownHosts } from '../model/hosts';
 import { jobOf } from '../model/links';
 import { byJob } from '../model/marks';
 import { Names, namesOf } from '../model/names';
-import { requestQueries, withRequests } from '../model/requests';
+import { addMissingConsumers, requestQueries, withRequests } from '../model/requests';
 import { latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
 import { candidates, metricSelector } from '../model/spanMetrics';
 import { Compare, Focus, ServiceGraph, ServiceMapOptions, View } from '../types';
@@ -127,17 +128,37 @@ async function loadTables(
   };
 }
 
-/** The short hosts that are services. The metric "target_info" has the job "namespace/name" of each service with metrics. */
-async function localHosts(source: Source, range: TimeRange, jobs: string[]): Promise<Set<string>> {
-  if (!jobs.length) {
-    return new Set();
+const quoted = (list: string[]) =>
+  JSON.stringify([...new Set(list)].map((x) => x.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|'));
+
+/** The hosts on the map that are services in Kubernetes. One of the two metrics is sufficient. */
+async function loadHosts(source: Source, range: TimeRange, rows: Row[]): Promise<KnownHosts> {
+  const { services, addresses } = hostCandidates(rows);
+  if (!services.length && !addresses.length) {
+    return new Map();
   }
+  const last = (selector: string) => `last_over_time(${selector}[${averageSeconds(range)}s])`;
+  const find = (expr: string) =>
+    query(source, range, { found: expr }).then(
+      ({ found }) => toRows(found),
+      () => []
+    );
   const load = async () => {
-    const info = `last_over_time(${jobSelector(jobs)}[${averageSeconds(range)}s])`;
-    const { found } = await query(source, range, { found: `group by (job) (${info})` });
-    return new Set(toRows(found).map((row) => String(row.job)));
+    const names = quoted(services.map((s) => s.name));
+    const namespaces = quoted(services.map((s) => s.namespace));
+    const selectors = [
+      services.length ? `kube_service_info{namespace=~${namespaces}, service=~${names}}` : '',
+      addresses.length ? `kube_service_info{cluster_ip=~${quoted(addresses)}}` : '',
+    ].filter(Boolean);
+    const [jobs, kubernetes] = await Promise.all([
+      services.length
+        ? find(`group by (job) (${last(jobSelector(services.map((s) => `${s.namespace}/${s.name}`)))})`)
+        : [],
+      find(`group by (namespace, service, cluster_ip) (${selectors.map(last).join(' or ')})`),
+    ]);
+    return knownHosts(jobs, kubernetes);
   };
-  return cached(['local hosts', source, jobs], range, load).catch(() => new Set());
+  return cached(['hosts', source, services, addresses], range, load);
 }
 
 /** The length of the last part of the time range with "recent" values. A short time range does not have such a part. */
@@ -245,7 +266,7 @@ export function useServiceMap(
       const metadata: Metadata = { ...loaded, filter: matchers, producers };
       const load = async (window: Window) => {
         const { tables, notice } = await loadTables(source, range, groupBy, matchers, window, metadata);
-        const graph = buildServiceGraph(tables, groupBy, await localHosts(source, range, shortHosts(tables.total)));
+        const graph = buildServiceGraph(tables, groupBy, await loadHosts(source, range, tables.total));
         const { spans, spanNames } = loaded;
         const exprs = spans && requestQueries(graph, spans, spanNames, window);
         const rows = exprs && (await query(source, range, exprs).catch(() => undefined));
@@ -280,11 +301,11 @@ export function useServiceMap(
         last ? load({ range: `${last}s` }).catch(() => undefined) : undefined,
         ...fixed[compare].map(before),
       ]);
-      const graph = recent ? withRecent(a.graph, recent.graph) : a.graph;
+      const loadedGraph = recent ? withRecent(a.graph, recent.graph) : a.graph;
       let periods = earlier;
       let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
       let noVersion = false;
-      if (compare === 'auto' && graph.calls.length && periods.some((p) => !p)) {
+      if (compare === 'auto' && loadedGraph.calls.length && periods.some((p) => !p)) {
         const start = await cached(['start', source, matchers], range, () =>
           startOfData(source, range, matchers)
         ).catch(() => undefined);
@@ -294,7 +315,7 @@ export function useServiceMap(
           .join(' and ');
       }
       if (compare === 'version') {
-        const version = await lastVersion(source, range, graph, focus).catch(() => undefined);
+        const version = await lastVersion(source, range, loadedGraph, focus).catch(() => undefined);
         // One minute of distance, because the calls at the time of the change belong to both versions.
         const offset = version && Math.ceil((range.to.valueOf() - version.time) / 1000) + 60;
         periods = [offset ? await before({ seconds, offset }) : undefined];
@@ -303,6 +324,7 @@ export function useServiceMap(
       }
       const found = periods.filter((p) => p !== undefined);
       const old = found.length ? normalOf(found) : undefined;
+      const graph = found.reduce((g, p) => addMissingConsumers(g, p.graph), loadedGraph);
       const missing = compare !== 'off' && !noVersion && !old && graph.calls.length > 0;
       return {
         graph: old ? compareGraphs(graph, old, recent && last ? last : seconds) : graph,

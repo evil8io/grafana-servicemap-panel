@@ -43,6 +43,8 @@ The panel finds them with fixed rules:
 3. It follows the calls down. A service is a probable cause if it has such a problem and does not call another service that has one. If services call each other in a loop, the one with the most failed calls counts.
 4. It sorts by level, then by the number of affected calls per second.
 
+A consumer that does not receive messages any more is also a probable cause, if its producer still sends them. Such a consumer often reports its problem only in its logs, for example after it lost the connection to the message broker. The map compares the last 5 minutes with the average and the earlier period. A consumer with less than 10 expected messages does not get this mark. Neither does a consumer with a replacement for the same producer.
+
 This is a starting point and not a proof. The panel only knows the services in your service graph. If a disk is full or DNS fails, it shows the service where the effect starts.
 
 ## Slow services
@@ -81,5 +83,5 @@ With a Tempo data source, a focus with more than one step shows only services fr
 - A line between two closed groups combines several relations. Its latency is the highest p95 of these relations.
 - A service with fewer than 10 calls in the last 5 minutes is not marked as slower, because a single call would change the result. With "Average", the limit is 10 calls in the time range.
 - "Ignore calls longer than" applies only to the latency. Throughput and errors still count long calls.
-- Databases, message brokers, and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller. The same applies to a short name such as `postgres`, if `target_info` has a service with this name in the namespace of the caller.
+- Databases, message brokers, and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller. The same applies to a short name such as `postgres` and to the IP address of a Kubernetes Service, if `kube_service_info` contains the service. For a short name, `target_info` is also sufficient.
 - Repeated panels share one view, because Grafana gives them the same panel ID.

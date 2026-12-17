@@ -59,6 +59,7 @@ const values = (s: Stats & Pick<Service, 'change' | 'average'>) => ({
     : {}),
   ...(s.change?.isNew ? { newSinceTheEarlierPeriod: true } : {}),
   ...(s.change?.errors ? { moreErrorsThanInTheEarlierPeriod: true } : {}),
+  ...(s.stopped ? { stoppedReceivingMessagesWhileTheProducerStillSends: true } : {}),
   ...((s.change?.slower ?? 1) > 1
     ? { timesTheEarlierLatency: Number.isFinite(s.change!.slower) ? round(s.change!.slower) : 'above the limit' }
     : {}),
