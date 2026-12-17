@@ -11,6 +11,7 @@ const NAME = '[a-z0-9](?:[-a-z0-9]*[a-z0-9])?';
 const SHORT = new RegExp(`^${NAME}$`);
 const WITH_NAMESPACE = new RegExp(`^(${NAME})\\.(${NAME})$`);
 const ADDRESS = /^(?:(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?|([0-9a-f]*:[0-9a-f:]*:[0-9a-f]*))$/i;
+export const isAddress = (host: string) => ADDRESS.test(host);
 const keyOf = ({ namespace, name }: KubernetesHost) => `${namespace}/${name}`;
 
 /** What the text of a host can mean. Only the metrics of the cluster show if the service exists. */

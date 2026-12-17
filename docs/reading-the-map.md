@@ -76,7 +76,7 @@ With a label filter, the values count only the calls that match the filter.
 
 Click a service and choose "Focus service" or "Focus namespace". Then select only callers, only callees, or both, and how many steps to follow. To move the focus, select another service in the list next to "Focus". If the panel option "Focus" contains a dashboard variable, a new value of the variable also moves the focus.
 
-With a Tempo data source, a focus with more than one step shows only services from the same traces. The toolbar shows how many services it hides, and a click brings them back. The panel reads the latest 600 traces for this, so a rare service can be missing.
+With a Tempo data source, a focus with more than one step shows only services from the same traces. The toolbar shows how many services it hides, and a click brings them back. The panel reads the latest 600 traces for this, so a rare service can be missing. For databases and hosts without spans, it uses TraceQL metrics and the option "Peer attributes". Without TraceQL metrics, all hosts of the remaining services stay on the map.
 
 ## Good to know
 

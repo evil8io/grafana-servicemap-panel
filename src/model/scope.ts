@@ -1,5 +1,6 @@
 import { Call, Filter, FocusDirection, Marks, Origin, Service, ServiceGraph } from '../types';
 import { hasProblem, Limits } from './graph';
+import { isAddress } from './hosts';
 import { jobOf } from './links';
 
 function keep(graph: ServiceGraph, calls: Call[], always: string[] = []): ServiceGraph {
@@ -91,16 +92,28 @@ export function focusOn(
 
 /**
  * The metrics contain pairs of services. With "a calls b" and "b calls c", it is not clear that a request of a reaches c.
- * The traces show that. A service without spans stays on the map, because its name is not in the traces.
+ * The traces show that. The spans of the callers contain the names of the hosts without spans. Without this list, all hosts
+ * stay on the map.
  */
-export function inTraces(graph: ServiceGraph, focus: string[], names: Set<string>): ServiceGraph {
+export function inTraces(
+  graph: ServiceGraph,
+  focus: string[],
+  names: Set<string>,
+  hosts?: ReadonlySet<string>
+): ServiceGraph {
   // The search returns a part of the traces, so a rare caller can be absent. The direct relations are always correct.
   const direct = new Set(
     graph.calls.flatMap((c) => (focus.includes(c.source) || focus.includes(c.target) ? [c.source, c.target] : []))
   );
   const known = (id: string) => {
     const s = graph.services.get(id)!;
-    return s.kind !== 'service' || direct.has(id) || names.has(s.name);
+    if (direct.has(id) || s.kind === 'client' || (s.kind !== 'service' && !hosts)) {
+      return true;
+    }
+    return s.kind === 'service'
+      ? names.has(s.name)
+      : // Tempo uses the address only when the span does not have a name, so the list does not contain it.
+        s.identities.some((i) => hosts!.has(i.name) || isAddress(i.name));
   };
   return { ...graph, calls: graph.calls.filter((c) => known(c.source) && known(c.target)) };
 }
