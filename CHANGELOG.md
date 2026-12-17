@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.4](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.3...v0.7.4) (2026-12-17)
+
+
+### Bug Fixes
+
+* search for the latest traces ([#47](https://github.com/evil8io/grafana-servicemap-panel/issues/47)) ([4273b96](https://github.com/evil8io/grafana-servicemap-panel/commit/4273b96b3a4267d372a0df3de2b15641fc58fe31))
+
 ## [0.7.3](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.2...v0.7.3) (2026-12-17)
 
 
