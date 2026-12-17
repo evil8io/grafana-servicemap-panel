@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.3.1...v0.4.0) (2026-12-17)
+
+
+### Features
+
+* find the relations of a proxy and move the focus with a list ([#24](https://github.com/evil8io/grafana-servicemap-panel/issues/24)) ([f9f5933](https://github.com/evil8io/grafana-servicemap-panel/commit/f9f593361bafba591414b13e911a5873d68a1c26))
+
 ## [0.3.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.3.0...v0.3.1) (2026-12-17)
 
 
