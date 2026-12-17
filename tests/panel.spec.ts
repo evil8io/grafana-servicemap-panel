@@ -52,6 +52,24 @@ test.describe('demo shop', () => {
     await expect(page.getByRole('complementary', { name: 'Details' })).toContainText('checkout-service');
   });
 
+  test('moves the focus to another service', async ({ page }) => {
+    await page.getByRole('radio', { name: 'List' }).check({ force: true });
+    await page
+      .getByRole('button', { name: /checkout-service/ })
+      .first()
+      .click();
+    await page.getByRole('button', { name: 'Focus service' }).click();
+    const focus = page.getByRole('combobox', { name: 'Service in the focus' });
+    await expect(focus).toHaveValue('checkout-service');
+    await focus.click();
+    await focus.fill('payment-service');
+    await page
+      .getByRole('option', { name: /payment-service/ })
+      .first()
+      .click();
+    await expect(focus).toHaveValue('payment-service');
+  });
+
   test('offers to remove the filters of an empty map', async ({ page }) => {
     await page.getByLabel('Find a service or group').fill('does-not-exist');
     await page.getByRole('button', { name: 'Only matches' }).click();

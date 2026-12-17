@@ -5,16 +5,17 @@ import { locationService, RefreshEvent } from '@grafana/runtime';
 import { Alert, LoadingBar, useStyles2 } from '@grafana/ui';
 import { ReactFlowProvider } from '@xyflow/react';
 import { findSource } from '../data/api';
-import { useSameTraces } from '../data/useDetails';
+import { useProxyRelations, useSameTraces } from '../data/useDetails';
 import { useLogos } from '../data/useLogos';
 import { useMarks } from '../data/useMarks';
 import { averageSeconds, rangeSeconds, recentSeconds, useServiceMap } from '../data/useServiceMap';
 import { buildVisibleGraph, groupStates, hasProblem, markQuiet, problemOrigins, toggleGroup } from '../model/graph';
 import { askAboutMap } from '../model/explain';
-import { jobOf } from '../model/links';
 import { matcherValue, parseMatchers } from '../model/promql';
+import { addRelations } from '../model/requests';
 import {
   contextOf,
+  focusChoices,
   focusOn,
   foldClients,
   inNamespace,
@@ -24,6 +25,7 @@ import {
   onlyProblems,
   onlySearch,
   searchNames,
+  servicesOfJob,
 } from '../model/scope';
 import { defaultView, fromParam, toParam } from '../model/urlState';
 import { EdgeData, ServiceMapOptions, View } from '../types';
@@ -72,6 +74,14 @@ function useView(id: number, options: ServiceMapOptions, job: string): [View, (p
     },
     [name, defaults]
   );
+  // A new value of a dashboard variable is a new focus, also when the user selected another focus on the map.
+  const oldJob = useRef(job);
+  useEffect(() => {
+    if (oldJob.current && job && oldJob.current !== job) {
+      change({ focus: defaults.focus, selected: undefined });
+    }
+    oldJob.current = job;
+  }, [job, defaults, change]);
   return [view, change];
 }
 
@@ -121,7 +131,6 @@ function ServiceMap({
   } = useServiceMap(source, options, query, filter, timeRange, refresh);
 
   const minRate = options.minRate ?? 1;
-  const graph = useMemo(() => loaded && markQuiet(loaded, minRate), [loaded, minRate]);
 
   const limits = useMemo(
     () => ({
@@ -132,19 +141,26 @@ function ServiceMap({
     }),
     [options.warningErrors, options.criticalErrors, options.warningLatency, options.criticalLatency]
   );
-  const { events, alerts } = useMarks(source, timeRange, graph);
-  const logos = useLogos(options.logos ?? true, source, timeRange, metadata, graph);
   const { focus, selected } = view;
   const focusId = focus?.id;
   const focusJob = focus?.job;
+  // The same service can run in more than one cluster.
+  const sameJob = useMemo(() => (loaded && focusJob ? servicesOfJob(loaded, focusJob) : []), [loaded, focusJob]);
+  const center = focusId === undefined ? sameJob[0] : loaded?.services.get(focusId);
+  const loadedGroups = useMemo<string[]>(() => (scope ? JSON.parse(scope)[0] : []), [scope]);
+  const relations = useProxyRelations(traces, timeRange, loadedGroups, center);
+  const graph = useMemo(
+    () => loaded && markQuiet(addRelations(loaded, relations.total, relations.failed, loadedGroups), minRate),
+    [loaded, relations, loadedGroups, minRate]
+  );
+  const focusOptions = useMemo(
+    () => (graph && focus ? focusChoices(graph, !!focus.namespace, center) : []),
+    [graph, focus, center]
+  );
+  const { events, alerts } = useMarks(source, timeRange, graph);
+  const logos = useLogos(options.logos ?? true, source, timeRange, metadata, graph);
   const steps = focus?.steps;
   const focusNamespace = !!focus?.namespace;
-  // The same service can run in more than one cluster.
-  const sameJob = useMemo(
-    () => (graph && focusJob ? [...graph.services.values()].filter((x) => jobOf(x) === focusJob) : []),
-    [graph, focusJob]
-  );
-  const center = focusId === undefined ? sameJob[0] : graph?.services.get(focusId);
   // The direct callers and callees are always related, so they do not need the traces.
   const { searching, names } = useSameTraces(
     traces,
@@ -211,7 +227,16 @@ function ServiceMap({
         : 0,
     [scoped, view.search]
   );
-  const fitKey = JSON.stringify([scope, view.direction, focus, searching, view.onlyErrors, only, toggled.count]);
+  const fitKey = JSON.stringify([
+    scope,
+    view.direction,
+    focus,
+    searching,
+    relations.total.length > 0,
+    view.onlyErrors,
+    only,
+    toggled.count,
+  ]);
 
   const groupSelected =
     !!graph &&
@@ -328,6 +353,8 @@ function ServiceMap({
           view={view}
           labels={metadata?.labels ?? NO_LABELS}
           focusName={focusNamespace ? center?.namespace : (center?.name ?? focusJob)}
+          focusId={center?.id}
+          focusOptions={focusOptions}
           hidden={names && !searching ? near.hidden : undefined}
           found={found}
           explain={
@@ -413,6 +440,7 @@ function ServiceMap({
             logos={logos}
             status={status}
             onReset={narrowed ? reset : undefined}
+            missing={focus && !center ? (focusJob ?? 'The service in the focus') : undefined}
             search={view.search}
             searchOnly={view.searchOnly}
             selected={selected}

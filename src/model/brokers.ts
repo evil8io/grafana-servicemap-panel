@@ -2,7 +2,7 @@ import { Filter, Identity } from '../types';
 import { Row, Tables } from './graph';
 import { label, Names, normal } from './names';
 import { both, parseMatchers, Window } from './promql';
-import { metricSelector } from './spanMetrics';
+import { metricSelector, serviceLabel } from './spanMetrics';
 
 /**
  * Tempo connects the producer of a message with its consumer. Its relation from the producer to the message broker then
@@ -22,8 +22,6 @@ const SYSTEMS = ['messaging_system_name', 'messaging_system'];
 const positive = (f: Filter) => f.operator === '=' || f.operator === '=~';
 const matcher = (names: Names, name: string, operator: string, value: string) =>
   `${label(names, name)}${operator}${JSON.stringify(value)}`;
-/** Tempo has the name of the service in the label "service". */
-const serviceLabel = (names: Names) => (names.has('service_name') ? 'service_name' : 'service');
 
 /** The broker does not have the labels of a callee, so a filter compares its value with an empty text. */
 function acceptsEmpty({ operator, value }: Filter): boolean {

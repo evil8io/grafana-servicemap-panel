@@ -1,5 +1,6 @@
 import { Call, Filter, FocusDirection, Marks, Origin, Service, ServiceGraph } from '../types';
 import { hasProblem, Limits } from './graph';
+import { jobOf } from './links';
 
 function keep(graph: ServiceGraph, calls: Call[], always: string[] = []): ServiceGraph {
   const ids = new Set([...always, ...calls.flatMap((c) => [c.source, c.target])]);
@@ -19,6 +20,36 @@ export function inNamespace(graph: ServiceGraph, service: Service): string[] {
   return [...graph.services.values()]
     .filter((s) => s.namespace === service.namespace && outer(s) === outer(service))
     .map((s) => s.id);
+}
+
+/**
+ * The services with the label "job". A database or a broker does not send spans, so its name on the map does not contain a
+ * namespace.
+ */
+export function servicesOfJob(graph: ServiceGraph, job: string): Service[] {
+  const all = [...graph.services.values()];
+  const own = all.filter((s) => jobOf(s) === job);
+  const name = job.slice(job.lastIndexOf('/') + 1);
+  return own.length ? own : all.filter((s) => s.kind !== 'service' && s.kind !== 'client' && s.name === name);
+}
+
+/** The choices for the focus: all services, or one service of each namespace. The current service is always a choice. */
+export function focusChoices(graph: ServiceGraph, namespaces: boolean, center?: Service) {
+  const groupsOf = (s: Service) => s.path.map((id) => graph.groups.get(id)!);
+  const choices = new Map<string, { value: string; label: string; description?: string }>();
+  [...(center ? [center] : []), ...graph.services.values()].forEach((s) => {
+    const groups = groupsOf(s);
+    if (!namespaces) {
+      choices.set(s.id, { value: s.id, label: s.name, description: groups.map((g) => g.title).join(' / ') });
+      return;
+    }
+    const outer = groups.filter((g) => g.label !== 'service_namespace').map((g) => g.title);
+    const key = JSON.stringify([s.namespace, outer]);
+    if (s.namespace && !choices.has(key)) {
+      choices.set(key, { value: s.id, label: s.namespace, description: outer.join(' / ') });
+    }
+  });
+  return [...choices.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** The services with their callers and their callers, and their callees and their callees. 0 steps do not have a limit. */

@@ -27,6 +27,8 @@ function own(s: Service, attributes: Attributes, namespace = false): string[] {
 const spans = (conditions: string[]) => `{ ${conditions.filter(Boolean).join(' && ')} }`;
 const CALLER = '(kind = client || kind = producer)';
 const CALLEE = '(kind = server || kind = consumer)';
+/** A proxy without client spans calls the next service from its server span. */
+const PROXY = '(kind != client && kind != producer)';
 const ERROR = 'status = error';
 const duration = (seconds?: number) =>
   seconds === undefined ? '' : `duration > ${Math.max(1, Math.round(seconds * 1e6))}us`;
@@ -47,7 +49,8 @@ export function relationQuery(
   errors: boolean,
   peerAttributes: string[],
   attributes: Attributes,
-  slower?: number
+  slower?: number,
+  proxy = false
 ): string {
   const error = errors ? ERROR : duration(slower);
   if (source.kind === 'client') {
@@ -57,7 +60,7 @@ export function relationQuery(
     return spans([...own(source, attributes), CALLER, peer(target, peerAttributes), error]);
   }
   const relation = (caller: string, callee: string) =>
-    `${spans([...own(source, attributes), CALLER, caller])} &> ${spans([...own(target, attributes), CALLEE, callee])}`;
+    `${spans([...own(source, attributes), proxy ? PROXY : CALLER, caller])} &> ${spans([...own(target, attributes), CALLEE, callee])}`;
   // The caller and the callee can report an error independently, for example for a timeout.
   return errors ? `(${relation(ERROR, '')}) || (${relation('', ERROR)})` : relation('', duration(slower));
 }
@@ -87,6 +90,22 @@ export function serviceQuery(
   return s.kind === 'client' ? spans([CALLEE, ROOT, error]) : spans([CALLER, peer(s, peerAttributes), error]);
 }
 
+/**
+ * The relations without a client span of a service, as a rate for each caller or callee. The first query returns the
+ * callees and the second query returns the callers.
+ */
+export function proxyQueries(s: Service, labels: string[], attributes: Attributes) {
+  const other = `resource.service.name != ${quote(s.name)}`;
+  const by = ['service_name', ...labels]
+    .flatMap((l) => (attributes.has(l) ? [resource(attributes.get(l)!)] : []))
+    .join(', ');
+  const rate = ` | rate() by (${by}, status)`;
+  return {
+    callees: `${spans([...own(s, attributes), PROXY])} > ${spans([other, CALLEE])}${rate}`,
+    callers: `${spans([...own(s, attributes), CALLEE])} < ${spans([other, PROXY])}${rate}`,
+  };
+}
+
 const OPERATION =
   ' | select(name, status, span.db.query.summary, span.db.query.text, span.db.statement, span.http.request.method, span.http.route)';
 
@@ -99,13 +118,14 @@ export function slowRelation(
   target: Service,
   seconds: number,
   peerAttributes: string[],
-  attributes: Attributes
+  attributes: Attributes,
+  proxy = false
 ): string {
   if (source.kind === 'client' || target.kind !== 'service') {
     return relationQuery(source, target, false, peerAttributes, attributes, seconds) + OPERATION;
   }
   // This operator returns only the spans of the callee.
-  return `${spans([...own(source, attributes), CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}${OPERATION}`;
+  return `${spans([...own(source, attributes), proxy ? PROXY : CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}${OPERATION}`;
 }
 
 const EXCEPTION = 'event:name = "exception"';
@@ -120,7 +140,8 @@ export function relationExceptions(
   source: Service,
   target: Service,
   peerAttributes: string[],
-  attributes: Attributes
+  attributes: Attributes,
+  proxy = false
 ): string {
   if (target.kind !== 'service') {
     return source.kind === 'service'
@@ -132,7 +153,7 @@ export function relationExceptions(
     const root = spans([...callee, CALLEE, ROOT]);
     return `(${spans([...callee, CALLEE, ROOT, EXCEPTION])} || (${root} >> ${spans([...callee, EXCEPTION])}))${FIELDS}`;
   }
-  const caller = spans([...own(source, attributes), CALLER]);
+  const caller = spans([...own(source, attributes), proxy ? PROXY : CALLER]);
   return `((${caller} > ${spans([...callee, CALLEE, EXCEPTION])}) || (${caller} > ${spans([...callee, CALLEE])} >> ${spans([...callee, EXCEPTION])}))${FIELDS}`;
 }
 

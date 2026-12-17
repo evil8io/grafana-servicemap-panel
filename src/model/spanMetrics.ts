@@ -32,21 +32,38 @@ const ERROR_LABELS = [
 export const metricSelector = (metric: string, matchers: string[]) =>
   inPromql(metric) === metric ? `${metric}{${matchers.join(', ')}}` : `{${[inPromql(metric), ...matchers].join(', ')}}`;
 
+/** Tempo has the name of the service in the label "service". */
+export const serviceLabel = (names: Names) => (names.has('service_name') ? 'service_name' : 'service');
+export const REQUEST_KINDS = '=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"';
+
 /** The matchers for the incoming requests of a service. */
-function incoming(names: Names, service: string, labels: Record<string, string>): string[] {
+export function incoming(names: Names, service: string, labels: Record<string, string>): string[] {
   const escape = (v: string) => v.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
   return [
-    // Tempo has the name of the service in the label "service".
-    `${label(names, names.has('service_name') ? 'service_name' : 'service')}=${JSON.stringify(service)}`,
+    `${label(names, serviceLabel(names))}=${JSON.stringify(service)}`,
     // Some series can be without the label, so the matcher also accepts an empty value.
     ...Object.entries(labels)
       .filter(([name, value]) => value && names.has(name))
       .map(([name, value]) => `${label(names, name)}=~${JSON.stringify(`|${escape(value)}`)}`),
-    `${label(names, 'span_kind')}=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"`,
+    `${label(names, 'span_kind')}${REQUEST_KINDS}`,
   ];
 }
 
-const failed = (names: Names) => `${label(names, 'status_code')}="STATUS_CODE_ERROR"`;
+export const failed = (names: Names) => `${label(names, 'status_code')}="STATUS_CODE_ERROR"`;
+
+/** The throughput and the errors of the incoming requests of a service. */
+export function incomingQueries(
+  metric: string,
+  names: Names,
+  service: string,
+  labels: Record<string, string>,
+  range: string
+) {
+  const matchers = incoming(names, service, labels);
+  const sum = (list: string[]) => `sum (rate(${metricSelector(metric, list)}[${range}]))`;
+  const rate = sum(matchers);
+  return { rate, errors: `100 * (${sum([...matchers, failed(names)])} or ${rate} * 0) / ${rate}` };
+}
 
 /** The percentage of failed requests of each version. It needs the label "service_version" in the span metrics. */
 export function errorsByVersion(metric: string, names: Names, service: string, labels: Record<string, string>): string {

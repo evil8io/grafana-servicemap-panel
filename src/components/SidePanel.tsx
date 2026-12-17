@@ -10,11 +10,21 @@ import {
   TimeRange,
 } from '@grafana/data';
 import { config } from '@grafana/runtime';
-import { Button, Icon, IconButton, LinkButton, ScrollContainer, useStyles2, useTheme2 } from '@grafana/ui';
+import {
+  Button,
+  ClipboardButton,
+  Icon,
+  IconButton,
+  LinkButton,
+  ScrollContainer,
+  useStyles2,
+  useTheme2,
+} from '@grafana/ui';
 import { Source, toSeries } from '../data/api';
 import {
   graphQueries,
-  Messages,
+  FromSpans,
+  fromSpans,
   Label,
   serviceSelectors,
   useAttributes,
@@ -398,7 +408,22 @@ function Exceptions({
             </span>
             {x.message && <span className={cx(s.message, 'message')}>{x.message}</span>}
           </summary>
-          {x.stacktrace ? <pre className={s.stack}>{x.stacktrace}</pre> : <div className={s.sub}>No stack trace</div>}
+          {x.stacktrace ? (
+            <div className={s.stackBox}>
+              <pre className={s.stack}>{x.stacktrace}</pre>
+              <ClipboardButton
+                size="sm"
+                variant="secondary"
+                icon="copy"
+                className={s.copy}
+                aria-label="Copy the stack trace"
+                tooltip="Copy the stack trace"
+                getText={() => x.stacktrace}
+              />
+            </div>
+          ) : (
+            <div className={s.sub}>No stack trace</div>
+          )}
           <div className={s.links}>
             <LinkButton
               size="sm"
@@ -534,12 +559,12 @@ const facts = (
   own: string[],
   virtual: boolean,
   errorTraces: string,
-  messages: Messages | undefined
+  found: FromSpans | undefined
 ): Facts => ({
   from: c.range.from.valueOf(),
   to: c.range.to.valueOf(),
   recent: c.recent,
-  queries: { ...graphQueries(c.metadata, own, virtual, messages, '5m'), ...(c.traces ? { errorTraces } : {}) },
+  queries: { ...graphQueries(c.metadata, own, virtual, found, '5m'), ...(c.traces ? { errorTraces } : {}) },
 });
 
 function ServiceDetails({ service, ...c }: Common & { service: Service }) {
@@ -558,8 +583,8 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   );
   const logs = useLogs(c.logs, c.range, service);
   const virtual = service.kind !== 'service' || service.rate === null;
-  const messages = service.producerSpans ? { broker: service.identities } : undefined;
-  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, { service, messages });
+  const spanSource = fromSpans(service);
+  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, { service, found: spanSource });
   const peers = c.options.peerAttributes ?? [];
   const limit = service.rate === null ? undefined : slowLimit(service, c.limits);
   const slow = useSlow(
@@ -667,7 +692,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
                     matchers,
                     virtual,
                     serviceQuery(service, true, c.options.peerAttributes ?? [], c.attributes),
-                    messages
+                    spanSource
                   ),
                   errors: causes.value,
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
@@ -726,7 +751,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       {errorDetails}
       {!slowFirst && latencyDetails}
       {c.traces && service.kind !== 'client' && search.control}
-      <Graphs {...c} found={graphs} events={events} withoutLatency={!!messages} before={service.change?.earlier} />
+      <Graphs {...c} found={graphs} events={events} withoutLatency={!!spanSource} before={service.change?.earlier} />
       {events && events.length > 0 && (
         <Section title="Events">
           {[...events].reverse().map((e, i) => (
@@ -843,29 +868,30 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const s = useStyles2(styles);
   const source = c.graph.services.get(call.source)!;
   const target = c.graph.services.get(call.target)!;
+  const proxy = !!call.fromTraces;
   const matchers = relationSelectors(c.metadata.names, source.identities, target.identities);
   const peers = c.options.peerAttributes ?? [];
   const search = useTraceSearch(c.range, c.ready, hasErrors(call, c.limits), slowLevel(call, c.limits) > 1);
   const exceptions = useExceptions(
     c.traces,
     search.range,
-    search.exceptions ? relationExceptions(source, target, peers, c.attributes) : ''
+    search.exceptions ? relationExceptions(source, target, peers, c.attributes, proxy) : ''
   );
   const logs = useLogs(c.logs, c.range, target);
-  const messages = target.producerSpans ? { broker: target.identities, producer: source.identities } : undefined;
+  const spanSource = fromSpans(target, source);
   const graphs = useGraphs(c.source, c.range, c.metadata, matchers, target.kind !== 'service', {
     caller: true,
-    messages,
+    found: spanSource,
   });
   const limit = slowLimit(call, c.limits);
   const slow = useSlow(
     c.traces,
     search.range,
-    limit === undefined || !search.slow ? '' : slowRelation(source, target, limit, peers, c.attributes)
+    limit === undefined || !search.slow ? '' : slowRelation(source, target, limit, peers, c.attributes, proxy)
   );
   const slowUrl =
     c.traces && limit !== undefined
-      ? tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes, limit))
+      ? tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes, limit, proxy))
       : undefined;
   const name = (x: Service) => (
     <button type="button" className={s.name} onClick={() => c.onSelect({ service: x.id })}>
@@ -900,8 +926,8 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
                     c,
                     matchers,
                     target.kind !== 'service',
-                    relationQuery(source, target, true, peers, c.attributes),
-                    messages
+                    relationQuery(source, target, true, peers, c.attributes, undefined, proxy),
+                    spanSource
                   ),
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
                   slowOperations: withoutQueries(slow.value, c.options.assistant),
@@ -915,8 +941,16 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
       <div className={s.links}>
         {c.traces && (
           <TraceLinks
-            all={tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes))}
-            errors={tracesUrl(c.traces, c.range, relationQuery(source, target, true, peers, c.attributes))}
+            all={tracesUrl(
+              c.traces,
+              c.range,
+              relationQuery(source, target, false, peers, c.attributes, undefined, proxy)
+            )}
+            errors={tracesUrl(
+              c.traces,
+              c.range,
+              relationQuery(source, target, true, peers, c.attributes, undefined, proxy)
+            )}
             slow={slowLevel(call, c.limits) > 1 ? slowUrl : undefined}
           />
         )}
@@ -942,7 +976,16 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
         />
       )}
       {c.traces && search.control}
-      <Graphs {...c} found={graphs} relation withoutLatency={!!messages} before={call.change?.earlier} />
+      {proxy ? (
+        <Section title="Over time">
+          <div className={s.sub}>
+            These values are from the traces of the last 15 minutes. {source.name} does not create client spans for
+            these calls, so the metrics do not contain them.
+          </div>
+        </Section>
+      ) : (
+        <Graphs {...c} found={graphs} relation withoutLatency={!!spanSource} before={call.change?.earlier} />
+      )}
     </>
   );
 }
@@ -1096,6 +1139,9 @@ const styles = (theme: GrafanaTheme2) => ({
     overflowWrap: 'anywhere',
     color: theme.colors.text.secondary,
   }),
+  stackBox: css({ position: 'relative' }),
+  // The scroll bar of the stack trace is at the right side.
+  copy: css({ position: 'absolute', top: theme.spacing(0.5), right: theme.spacing(2) }),
   stack: css({ margin: theme.spacing(1, 0), maxHeight: 240, overflow: 'auto', fontSize: 11, whiteSpace: 'pre' }),
   wrap: css({ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }),
   dot: css({ width: 8, height: 8, marginTop: 5, borderRadius: '50%', flexShrink: 0 }),

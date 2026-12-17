@@ -53,6 +53,13 @@ Databases, message brokers, and external systems usually do not send traces. The
 
 For a message broker, the map shows the messages that the producers send, without a latency. The consumers have their own line from the producer.
 
+## Proxies without client spans
+
+Tempo adds a line only when the caller creates a client span and the callee creates a server span. Some proxies, for example nginx with its own tracing module, create only a server span. The map then does not have a line from the proxy to the next service.
+
+- The next service shows its requests and errors from the span metrics, without a latency.
+- With a focus on the proxy or on the next service, the panel finds the line in the traces of the last 15 minutes. This needs TraceQL metrics in Tempo.
+
 ## Filters
 
 Filters and "Only matches" follow the same rule: the map keeps the services that match and their direct callers and callees. Neighbors that do not match have a lighter card. "Only problems" keeps the calls with a problem and the services on both ends. The text at the bottom of the map shows how many services are visible.
@@ -61,7 +68,7 @@ With a label filter, the values count only the calls that match the filter.
 
 ## Focus
 
-Click a service and choose "Focus service" or "Focus namespace". Then select only callers, only callees, or both, and how many steps to follow.
+Click a service and choose "Focus service" or "Focus namespace". Then select only callers, only callees, or both, and how many steps to follow. To move the focus, select another service in the list next to "Focus". If the panel option "Focus" contains a dashboard variable, a new value of the variable also moves the focus.
 
 With a Tempo data source, a focus with more than one step shows only services from the same traces. The toolbar shows how many services it hides, and a click brings them back. The panel reads the latest 600 traces for this, so a rare service can be missing.
 

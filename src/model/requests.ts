@@ -1,0 +1,78 @@
+import { Call, Group, Service, ServiceGraph } from '../types';
+import { buildServiceGraph, NO_TABLES, Row } from './graph';
+import { label, Names } from './names';
+import { Window } from './promql';
+import { failed, metricSelector, REQUEST_KINDS, serviceLabel } from './spanMetrics';
+
+/**
+ * Tempo adds a relation only for a client span with a server span. Some proxies, for example nginx, create only a server
+ * span. The service behind the proxy then has requests, but the service graph metrics do not contain them.
+ */
+const withoutCallers = (graph: ServiceGraph) =>
+  [...graph.services.values()].filter((s) => s.kind === 'service' && s.rate === null);
+
+const escape = (v: string) => v.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
+/** The requests of the services without callers, from the span metrics. It is undefined when all services have callers. */
+export function requestQueries(graph: ServiceGraph, metric: string, names: Names, { range, offset }: Window) {
+  const services = [...new Set(withoutCallers(graph).map((s) => s.name))].sort();
+  if (!services.length || !names.has('span_kind')) {
+    return undefined;
+  }
+  const labels = Object.keys(withoutCallers(graph)[0].identities[0].labels).filter((l) => names.has(l));
+  const by = [serviceLabel(names), ...labels].map((l) => label(names, l)).join(', ');
+  const matchers = [
+    `${label(names, serviceLabel(names))}=~${JSON.stringify(services.map(escape).join('|'))}`,
+    `${label(names, 'span_kind')}${REQUEST_KINDS}`,
+  ];
+  const sum = (list: string[]) =>
+    `sum by (${by}) (rate(${metricSelector(metric, list)}[${range}]${offset ? ` offset ${offset}` : ''})) > 0`;
+  return { requests: sum(matchers), failedRequests: sum([...matchers, failed(names)]) };
+}
+
+export function withRequests(graph: ServiceGraph, names: Names, requests: Row[], failedRequests: Row[]): ServiceGraph {
+  const sumOf = (s: Service, rows: Row[]) =>
+    rows
+      .filter(
+        (row) =>
+          row[serviceLabel(names)] === s.name &&
+          Object.entries(s.identities[0].labels).every(([l, value]) => !names.has(l) || (row[l] ?? '') === value)
+      )
+      .reduce((sum, row) => sum + (Number(row.value) || 0), 0);
+  const services = new Map(graph.services);
+  withoutCallers(graph).forEach((s) => {
+    const rate = sumOf(s, requests);
+    if (rate) {
+      services.set(s.id, { ...s, rate, failed: sumOf(s, failedRequests), requestSpans: true });
+    }
+  });
+  return { ...graph, services };
+}
+
+/** The rows have the same labels as the service graph metrics. A relation that is on the map does not change. */
+export function addRelations(graph: ServiceGraph, rows: Row[], failedRows: Row[], groupBy: string[]): ServiceGraph {
+  const found = buildServiceGraph({ ...NO_TABLES, total: rows, failed: failedRows }, groupBy);
+  const pair = (c: Call) => JSON.stringify([c.source, c.target]);
+  const known = new Set(graph.calls.map(pair));
+  const added = found.calls.filter((c) => !known.has(pair(c)));
+  if (!added.length) {
+    return graph;
+  }
+  const ids = new Set(added.flatMap((c) => [c.source, c.target]));
+  const services = new Map(graph.services);
+  const groups = new Map(graph.groups);
+  found.services.forEach((s, id) => {
+    if (ids.has(id) && !services.has(id)) {
+      services.set(id, { ...s, requestSpans: true });
+    }
+  });
+  const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
+  found.groups.forEach((g, id) => {
+    const old: Group | undefined = groups.get(id);
+    groups.set(
+      id,
+      old ? { ...old, groups: union(old.groups, g.groups), services: union(old.services, g.services) } : g
+    );
+  });
+  return { services, groups, calls: [...graph.calls, ...added.map((c) => ({ ...c, fromTraces: true }))] };
+}

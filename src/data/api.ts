@@ -126,6 +126,32 @@ export function searchTraces(
   );
 }
 
+/** The value of each series of a TraceQL metrics query, with the normal form of the attribute names. */
+export async function traceRates(source: Source, range: TimeRange, q: string): Promise<Row[]> {
+  const params = new URLSearchParams({
+    q,
+    start: String(Math.floor(range.from.valueOf() / 1000)),
+    end: String(Math.ceil(range.to.valueOf() / 1000)),
+  });
+  const result = await cached(['rates', source.uid, q], range, () =>
+    getJson(`/api/datasources/proxy/uid/${source.uid}/api/metrics/query?${params}`)
+  );
+  return ((result?.series ?? []) as TraceSeries[]).map((s) => ({
+    ...Object.fromEntries(
+      (s.labels ?? []).map((l) => [
+        normal(l.key.replace(/^resource\./, '').replaceAll('"', '')),
+        l.value?.stringValue ?? '',
+      ])
+    ),
+    value: s.value ?? s.samples?.[0]?.value ?? 0,
+  }));
+}
+interface TraceSeries {
+  labels?: Array<{ key: string; value?: { stringValue?: string } }>;
+  value?: number;
+  samples?: Array<{ value?: number }>;
+}
+
 export async function logLabelNames(source: Source, range: TimeRange): Promise<string[]> {
   const params = new URLSearchParams({
     start: `${range.from.valueOf()}000000`,
