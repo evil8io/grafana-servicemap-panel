@@ -19,14 +19,15 @@ export function candidates(source: SpanSource, namespace: string): string[] {
   );
 }
 
-const ERROR_LABELS = [
-  'error_type',
-  'http_response_status_code',
-  'http_status_code',
-  'rpc_grpc_status_code',
-  'rpc_response_status_code',
-  'rpc_status_code',
-];
+/** The labels that describe an error, with their span attributes. */
+const ERROR_LABELS: Record<string, string> = {
+  error_type: 'error.type',
+  http_response_status_code: 'http.response.status_code',
+  http_status_code: 'http.status_code',
+  rpc_grpc_status_code: 'rpc.grpc.status_code',
+  rpc_response_status_code: 'rpc.response.status_code',
+  rpc_status_code: 'rpc.status_code',
+};
 
 /** A metric name with dots goes inside the braces. */
 export const metricSelector = (metric: string, matchers: string[]) =>
@@ -85,7 +86,9 @@ export function errorCauses(
   range: string
 ): string {
   const matchers = [...incoming(names, service, labels), failed(names)];
-  const by = ERROR_LABELS.filter((l) => names.has(l)).map((l) => label(names, l));
+  const by = Object.keys(ERROR_LABELS)
+    .filter((l) => names.has(l))
+    .map((l) => label(names, l));
   return `topk(5, sum by (${by.join(', ')}) (rate(${metricSelector(metric, matchers)}[${range}])) > 0)`;
 }
 
@@ -100,3 +103,9 @@ export function causeText(row: Record<string, unknown>): string {
   );
   return parts.join(', ') || 'No error attribute';
 }
+
+/** The span attributes of a row of errorCauses, with their values. */
+export const causeAttributes = (row: Record<string, unknown>): Array<[string, string]> =>
+  Object.entries(ERROR_LABELS).flatMap(([name, attribute]): Array<[string, string]> =>
+    row[name] ? [[attribute, String(row[name])]] : []
+  );

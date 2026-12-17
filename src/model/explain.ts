@@ -90,7 +90,7 @@ const details = (f: Facts) => ({
       }
     : {}),
   whereToFindEvents: EVENT_METRICS,
-  ...(f.errors?.length ? { mostFrequentErrors: f.errors.map((e) => ({ ...e, rate: round(e.rate) })) } : {}),
+  ...(f.errors?.length ? { mostFrequentErrors: f.errors.map((e) => ({ text: e.text, rate: round(e.rate) })) } : {}),
   ...(f.exceptions?.length
     ? {
         errorsInTheLatest100Traces: f.exceptions.slice(0, 5).map((e) => ({

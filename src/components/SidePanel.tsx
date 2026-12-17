@@ -49,6 +49,7 @@ import { normal } from '../model/names';
 import { relationSelectors } from '../model/promql';
 import {
   Attributes,
+  causeQuery,
   exceptionQuery,
   relationExceptions,
   relationQuery,
@@ -667,7 +668,19 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         >
           {causes.value.map((x) => (
             <div key={x.text} className={s.row}>
-              <span className={s.grow}>{x.text}</span>
+              {c.traces && x.attributes.length ? (
+                <a
+                  href={tracesUrl(c.traces, c.range, causeQuery(service, x.attributes, c.attributes))}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={cx(s.grow, s.cause)}
+                  title={`Find traces with ${x.text}`}
+                >
+                  {x.text}
+                </a>
+              ) : (
+                <span className={s.grow}>{x.text}</span>
+              )}
               <span className={s.number}>{rateText(x.rate)}</span>
               <span className={s.share}>{((100 * x.rate) / failed).toFixed(0)} %</span>
             </div>
@@ -1126,6 +1139,7 @@ const styles = (theme: GrafanaTheme2) => ({
     whiteSpace: 'nowrap',
   }),
   row: css({ display: 'flex', gap: theme.spacing(1), padding: '3px 0', fontSize: 12 }),
+  cause: css({ color: theme.colors.text.link, '&:hover': { textDecoration: 'underline' } }),
   grow: css({ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   exception: css({
     padding: '4px 0',

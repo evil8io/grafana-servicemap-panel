@@ -1,8 +1,16 @@
 import { Service, ServiceMapOptions } from '../types';
 import { groupExceptions } from './exceptions';
+import { causeAttributes } from './spanMetrics';
 import { exploreUrl, logLabels, logql, logsDrilldownUrl, traceLogql, tracesDrilldownUrl } from './links';
 import { namesOf } from './names';
-import { attributesOf, exceptionQuery, relationQuery, serviceExceptions, withoutSplitNames } from './traceql';
+import {
+  attributesOf,
+  causeQuery,
+  exceptionQuery,
+  relationQuery,
+  serviceExceptions,
+  withoutSplitNames,
+} from './traceql';
 import { defaultView, fromParam, toParam } from './urlState';
 
 const defaults = defaultView({ groupBy: ['service_namespace'], direction: 'LR', compare: 'off' } as ServiceMapOptions);
@@ -202,6 +210,18 @@ describe('exceptions', () => {
     // Without a condition for the name, the search would return the errors of all services.
     expect(serviceExceptions(service('database'), [], attributesOf([]))).toBe('');
     expect(serviceExceptions(service('client'), ['peer.service'], attributesOf([]))).toBe('');
+  });
+});
+
+describe('causeQuery', () => {
+  it('finds the failed requests with the labels of a row', () => {
+    const cart = { name: 'cart', namespace: '', kind: 'service', identities: [] } as unknown as Service;
+    const row = { error_type: 'SqlError', http_response_status_code: '503', rpc_status_code: '', value: 1 };
+    expect(causeQuery(cart, causeAttributes(row), attributesOf([]))).toBe(
+      '{ resource.service.name = "cart" && (kind = server || kind = consumer) && status = error && span.error.type = "SqlError" && ' +
+        '(span.http.response.status_code = 503 || span.http.response.status_code = "503") }'
+    );
+    expect(causeAttributes({ value: 1 })).toEqual([]);
   });
 });
 

@@ -155,6 +155,7 @@ If the alert also has `service_namespace` or a label that you group by, that lab
 
 ## Traces
 
+- The errors under "Top errors" are links to the failed requests with the same error type and status code.
 - Error messages come from the exceptions and the status messages of the spans in Tempo. The side panel groups the errors of the latest 100 traces by type and message. For a database, it shows the errors of the calls to the database.
 - The slowest operations also come from Tempo. The text of a database query is visible if the spans have `db.query.text` or `db.statement`.
 - A service opens in Traces Drilldown. A relation opens in Explore, because Traces Drilldown cannot search by caller and callee.
