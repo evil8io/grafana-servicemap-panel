@@ -49,6 +49,7 @@ import { normal } from '../model/names';
 import { relationSelectors } from '../model/promql';
 import {
   Attributes,
+  causeQuery,
   exceptionQuery,
   relationExceptions,
   relationQuery,
@@ -56,6 +57,7 @@ import {
   serviceQuery,
   slowCalls,
   slowRelation,
+  withoutSplitNames,
 } from '../model/traceql';
 import { exploreUrl, jobOf, logql, logsDrilldownUrl, TRACES_APP, tracesDrilldownUrl } from '../model/links';
 import { Call, Change, EdgeData, Marks, Selection, Service, ServiceGraph, ServiceMapOptions, Stats } from '../types';
@@ -282,7 +284,7 @@ const tracesUrl = (traces: Source, range: TimeRange, q: string) =>
   exploreUrl(
     config.appSubUrl ?? '',
     traces,
-    { queryType: 'traceql', query: q, limit: 50, tableType: 'traces' },
+    { queryType: 'traceql', query: withoutSplitNames(q), limit: 50, tableType: 'traces' },
     range.from.valueOf(),
     range.to.valueOf()
   );
@@ -374,16 +376,17 @@ function CallerLogs({ caller, logs, range }: { caller: Service; logs?: Source; r
 
 const MAX_CALLERS = 3;
 
-/** The exceptions in the spans of the latest traces. */
+/** The exceptions and the status messages in the spans of the latest traces. */
 function Exceptions({
   traces,
   logs,
   range,
   timeZone,
   attributes,
+  options,
   service,
   found: { value, error },
-}: Pick<Common, 'traces' | 'logs' | 'range' | 'timeZone' | 'attributes'> & {
+}: Pick<Common, 'traces' | 'logs' | 'range' | 'timeZone' | 'attributes' | 'options'> & {
   service: Service;
   found: ReturnType<typeof useExceptions>;
 }) {
@@ -394,15 +397,15 @@ function Exceptions({
   }
   const shown = all ? (value ?? []) : (value ?? []).slice(0, 5);
   return (
-    <Section title="Exceptions in the latest traces">
+    <Section title="Errors in the latest traces">
       {error && <div className={s.sub}>{error}</div>}
       {shown.map((x) => (
         <details key={`${x.type} ${x.message}`} className={s.exception}>
           <summary>
             <span className={s.row}>
               <Icon name="angle-right" className="chevron" />
-              <span className={s.wrap}>{x.type || 'Exception'}</span>
-              <span className={s.number} title="Number of spans in the latest 100 traces">
+              <span className={s.wrap}>{x.type || (x.status ? 'Error' : 'Exception')}</span>
+              <span className={s.number} title="Number of traces with this error in the latest 100 traces">
                 × {x.count}
               </span>
             </span>
@@ -422,14 +425,16 @@ function Exceptions({
               />
             </div>
           ) : (
-            <div className={s.sub}>No stack trace</div>
+            <div className={s.sub}>
+              {x.status ? 'Status message of a span, without an exception' : 'No stack trace'}
+            </div>
           )}
           <div className={s.links}>
             <LinkButton
               size="sm"
               variant="secondary"
               icon="search"
-              href={tracesUrl(traces, range, exceptionQuery(service, x, attributes))}
+              href={tracesUrl(traces, range, exceptionQuery(service, x, options.peerAttributes ?? [], attributes))}
               target="_blank"
             >
               Find traces with this error
@@ -579,7 +584,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const exceptions = useExceptions(
     c.traces,
     search.range,
-    search.exceptions ? serviceExceptions(service, c.attributes) : ''
+    search.exceptions ? serviceExceptions(service, c.options.peerAttributes ?? [], c.attributes) : ''
   );
   const logs = useLogs(c.logs, c.range, service);
   const virtual = service.kind !== 'service' || service.rate === null;
@@ -663,7 +668,19 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         >
           {causes.value.map((x) => (
             <div key={x.text} className={s.row}>
-              <span className={s.grow}>{x.text}</span>
+              {c.traces && x.attributes.length ? (
+                <a
+                  href={tracesUrl(c.traces, c.range, causeQuery(service, x.attributes, c.attributes))}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={cx(s.grow, s.cause)}
+                  title={`Find traces with ${x.text}`}
+                >
+                  {x.text}
+                </a>
+              ) : (
+                <span className={s.grow}>{x.text}</span>
+              )}
               <span className={s.number}>{rateText(x.rate)}</span>
               <span className={s.share}>{((100 * x.rate) / failed).toFixed(0)} %</span>
             </div>
@@ -1122,6 +1139,7 @@ const styles = (theme: GrafanaTheme2) => ({
     whiteSpace: 'nowrap',
   }),
   row: css({ display: 'flex', gap: theme.spacing(1), padding: '3px 0', fontSize: 12 }),
+  cause: css({ color: theme.colors.text.link, '&:hover': { textDecoration: 'underline' } }),
   grow: css({ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   exception: css({
     padding: '4px 0',

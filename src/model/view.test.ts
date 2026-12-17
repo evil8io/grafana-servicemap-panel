@@ -1,8 +1,16 @@
 import { Service, ServiceMapOptions } from '../types';
 import { groupExceptions } from './exceptions';
+import { causeAttributes } from './spanMetrics';
 import { exploreUrl, logLabels, logql, logsDrilldownUrl, traceLogql, tracesDrilldownUrl } from './links';
 import { namesOf } from './names';
-import { attributesOf, exceptionQuery, relationQuery } from './traceql';
+import {
+  attributesOf,
+  causeQuery,
+  exceptionQuery,
+  relationQuery,
+  serviceExceptions,
+  withoutSplitNames,
+} from './traceql';
 import { defaultView, fromParam, toParam } from './urlState';
 
 const defaults = defaultView({ groupBy: ['service_namespace'], direction: 'LR', compare: 'off' } as ServiceMapOptions);
@@ -153,8 +161,79 @@ describe('exceptions', () => {
     expect(second).toMatchObject({ message: 'other', count: 1 });
     expect(groupExceptions({})).toEqual([]);
     const cart = { name: 'cart', namespace: '', kind: 'service', identities: [] } as unknown as Service;
-    expect(exceptionQuery(cart, first, attributesOf([]))).toBe(
+    expect(exceptionQuery(cart, first, [], attributesOf([]))).toBe(
       '{ resource.service.name = "cart" && event.exception.type = "TimeoutError" && event.exception.message =~ "(?s)order .* timed out" }'
     );
+  });
+
+  const spanOf = (time: number, attributes: Record<string, string>) => ({
+    startTimeUnixNano: `${time}000000`,
+    attributes: Object.entries(attributes).map(([key, stringValue]) => ({ key, value: { stringValue } })),
+  });
+
+  it('shows the status message of a span without an exception and counts each trace once', () => {
+    const text = (ms: number) => ({ statusMessage: `read timed out after ${ms} ms` });
+    const traces = [
+      {
+        traceID: 'a',
+        spanSets: [{ spans: [spanOf(2, text(250)), spanOf(3, { ...text(250), 'error.type': 'timeout' })] }],
+      },
+      { traceID: 'b', spanSets: [{ spans: [spanOf(9, text(251)), spanOf(8, { 'error.type': '503' })] }] },
+    ];
+    const errors = groupExceptions({ traces });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ type: 'timeout', status: true, count: 2, traceId: 'b' });
+    const redis = { name: 'redis', namespace: '', kind: 'database', identities: [{ name: 'redis', labels: {} }] };
+    expect(exceptionQuery(redis as unknown as Service, errors[0], ['peer.service'], attributesOf([]))).toBe(
+      '{ (kind = client || kind = producer) && (span.peer.service = "redis") && status = error && statusMessage =~ "(?s)read timed out after .* ms" }'
+    );
+  });
+
+  it('adds a status message with the text of an exception to the exception', () => {
+    const exception = { 'exception.type': 'urllib.error.HTTPError', 'exception.message': 'HTTP Error 500' };
+    const traces = [
+      { traceID: 'a', spanSets: [{ spans: [spanOf(1, { statusMessage: 'HTTPError: HTTP Error 500' })] }] },
+      { traceID: 'b', spanSets: [{ spans: [spanOf(2, { statusMessage: 'HTTP Error 500' }), spanOf(3, exception)] }] },
+    ];
+    const errors = groupExceptions({ traces });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ type: 'urllib.error.HTTPError', count: 2, traceId: 'b' });
+    expect(errors[0].status).toBeUndefined();
+  });
+
+  it('searches the calls of the callers for a service without spans', () => {
+    const service = (kind: string) =>
+      ({ name: 'db', namespace: '', kind, identities: [{ name: 'db', labels: {} }] }) as unknown as Service;
+    expect(serviceExceptions(service('database'), ['peer.service'], attributesOf([]))).toContain(
+      '{ (kind = client || kind = producer) && (span.peer.service = "db") && (event:name = "exception" || '
+    );
+    // Without a condition for the name, the search would return the errors of all services.
+    expect(serviceExceptions(service('database'), [], attributesOf([]))).toBe('');
+    expect(serviceExceptions(service('client'), ['peer.service'], attributesOf([]))).toBe('');
+  });
+});
+
+describe('causeQuery', () => {
+  it('finds the failed requests with the labels of a row', () => {
+    const cart = { name: 'cart', namespace: '', kind: 'service', identities: [] } as unknown as Service;
+    const row = { error_type: 'SqlError', http_response_status_code: '503', rpc_status_code: '', value: 1 };
+    expect(causeQuery(cart, causeAttributes(row), attributesOf([]))).toBe(
+      '{ resource.service.name = "cart" && (kind = server || kind = consumer) && status = error && span.error.type = "SqlError" && ' +
+        '(span.http.response.status_code = 503 || span.http.response.status_code = "503") }'
+    );
+    expect(causeAttributes({ value: 1 })).toEqual([]);
+  });
+});
+
+describe('withoutSplitNames', () => {
+  it('moves an attribute at the end of a block to the next block', () => {
+    const query = (length: number) => `{ name != "${'a '.repeat(length)}" && span.error.type != "x y" }`;
+    for (let length = 480; length < 520; length++) {
+      const fixed = withoutSplitNames(query(length));
+      const start = fixed.indexOf('span.error.type');
+      expect(Math.floor(start / 1024)).toBe(Math.floor((start + 'span.error.type'.length) / 1024));
+      expect(fixed.replace(/ +/g, ' ')).toBe(query(length).replace(/ +/g, ' '));
+    }
+    expect(withoutSplitNames(query(10))).toBe(query(10));
   });
 });

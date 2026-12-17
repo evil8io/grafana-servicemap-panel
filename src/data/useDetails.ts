@@ -8,7 +8,7 @@ import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
 import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
 import { groupSlow, SlowOperation } from '../model/slow';
-import { causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
+import { causeAttributes, causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
 import { Identity, Service, ServiceGraph } from '../types';
 import { anySpan, Attributes, attributesOf, proxyQueries } from '../model/traceql';
 import {
@@ -41,6 +41,8 @@ export interface Graphs {
 }
 export interface Cause {
   text: string;
+  /** The span attributes of the failed requests. */
+  attributes: Array<[string, string]>;
   rate: number;
 }
 export interface Label {
@@ -166,7 +168,9 @@ export function useCauses(source: Source, range: TimeRange, metadata: Metadata, 
       : '';
   return useAsync<Cause[]>(JSON.stringify([source, expr, range.from.valueOf(), range.to.valueOf()]), async () => {
     const rows = expr ? toRows((await query(source, range, { causes: expr })).causes) : [];
-    return rows.map((row) => ({ text: causeText(row), rate: Number(row.value) })).sort((a, b) => b.rate - a.rate);
+    return rows
+      .map((row) => ({ text: causeText(row), attributes: causeAttributes(row), rate: Number(row.value) }))
+      .sort((a, b) => b.rate - a.rate);
   });
 }
 

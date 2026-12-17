@@ -2,14 +2,14 @@
 
 ## Requirements
 
-| You need                                                                 | For                                                   |
-| ------------------------------------------------------------------------ | ----------------------------------------------------- |
-| Grafana 13.2 or later                                                    | The panel                                             |
-| Prometheus, Mimir, or Grafana Cloud Metrics                              | [Service graph metrics](#service-graph-metrics)       |
-| Optional: Tempo or Grafana Cloud Traces                                  | Links to traces, exceptions, and a more precise focus |
-| Optional: Loki or Grafana Cloud Logs                                     | Links to logs and the number of error logs            |
-| Optional: [span metrics](#span-metrics)                                  | The most frequent errors, and the errors by version   |
-| Optional: [target and Kubernetes metrics](#versions-restarts-and-alerts) | New versions, restarts, and labels of a service       |
+| You need                                                                 | For                                                       |
+| ------------------------------------------------------------------------ | --------------------------------------------------------- |
+| Grafana 13.2 or later                                                    | The panel                                                 |
+| Prometheus, Mimir, or Grafana Cloud Metrics                              | [Service graph metrics](#service-graph-metrics)           |
+| Optional: Tempo or Grafana Cloud Traces                                  | Links to traces, error messages, and a more precise focus |
+| Optional: Loki or Grafana Cloud Logs                                     | Links to logs and the number of error logs                |
+| Optional: [span metrics](#span-metrics)                                  | The most frequent errors, and the errors by version       |
+| Optional: [target and Kubernetes metrics](#versions-restarts-and-alerts) | New versions, restarts, and labels of a service           |
 
 To ignore very long calls in native histograms, you need Prometheus 3.11 or later, or a recent Mimir. On an older version, set "Ignore calls longer than" to 0.
 
@@ -155,7 +155,8 @@ If the alert also has `service_namespace` or a label that you group by, that lab
 
 ## Traces
 
-- Exceptions come from the span events in Tempo. The side panel groups the exceptions of the latest 100 traces by type and message.
+- The errors under "Top errors" are links to the failed requests with the same error type and status code.
+- Error messages come from the exceptions and the status messages of the spans in Tempo. The side panel groups the errors of the latest 100 traces by type and message. For a database, it shows the errors of the calls to the database.
 - The slowest operations also come from Tempo. The text of a database query is visible if the spans have `db.query.text` or `db.statement`.
 - A service opens in Traces Drilldown. A relation opens in Explore, because Traces Drilldown cannot search by caller and callee.
 - Links search only in the group of the service, if the traces have the same attributes as the metrics.
@@ -181,7 +182,7 @@ Example: `/d/my-dashboard?var-job=${job:percentencode}&from=${__from}&to=${__to}
 
 If your Grafana has the [Grafana Assistant](https://grafana.com/docs/grafana-cloud/platform/grafana-assistant/), the toolbar and the side panel have a button with a sparkle. It opens the Assistant with a question, the facts on your screen, and your data sources. Nothing is sent before you send the question.
 
-The facts can contain exception messages, stack traces, and database queries. Select "Without exceptions" or "Off" in the option "Explain with AI" if you do not want that. A self-managed Grafana needs a connection to a Grafana Cloud stack for the Assistant.
+The facts can contain error messages, stack traces, and database queries. Select "Without error messages" or "Off" in the option "Explain with AI" if you do not want that. A self-managed Grafana needs a connection to a Grafana Cloud stack for the Assistant.
 
 ## Large systems
 
@@ -196,6 +197,6 @@ The map and the list read only metrics. The load depends on the number of relati
 Searches in traces and logs can read much data in a system with many requests:
 
 - The panel searches traces only when you open the details of a service or a relation, or focus on a service.
-- It searches for exceptions and slow calls by itself only if the metrics show errors or a slowdown. For a healthy service, click the button in the side panel.
+- It searches for error messages and slow calls by itself only if the metrics show errors or a slowdown. For a healthy service, click the button in the side panel.
 - A search covers the last 15 minutes of the time range. Click "Search the complete time range" for more.
 - The panel keeps the result of a search for 5 minutes.

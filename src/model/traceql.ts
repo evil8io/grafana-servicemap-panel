@@ -1,5 +1,5 @@
 import { Service } from '../types';
-import { VARIABLE_TEXT } from './exceptions';
+import { Exception, VARIABLE_TEXT } from './exceptions';
 
 const quote = (value: string) => JSON.stringify(value);
 
@@ -22,6 +22,22 @@ function own(s: Service, attributes: Attributes, namespace = false): string[] {
       attributes.has(name) ? [`${resource(attributes.get(name)!)} = ${quote(value)}`] : []
     ),
   ];
+}
+
+/** The size of the buffer in the parser of Tempo. */
+const BUFFER = 1024;
+
+/**
+ * Tempo can return a parse error, or ignore a part of the query, when an attribute or a duration crosses the end of the
+ * buffer: https://github.com/grafana/tempo/issues/4321. Spaces before it move it to the next buffer.
+ */
+export function withoutSplitNames(query: string): string {
+  let result = '';
+  for (const [part] of query.matchAll(/\s+|(?:"(?:[^"\\]|\\.)*"|\S)+/g)) {
+    const free = BUFFER - (result.length % BUFFER);
+    result += /^[\s"]/.test(part) || part.length < free ? part : ' '.repeat(free) + part;
+  }
+  return result;
 }
 
 const spans = (conditions: string[]) => `{ ${conditions.filter(Boolean).join(' && ')} }`;
@@ -128,14 +144,24 @@ export function slowRelation(
   return `${spans([...own(source, attributes), proxy ? PROXY : CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}${OPERATION}`;
 }
 
-const EXCEPTION = 'event:name = "exception"';
-const FIELDS = ' | select(event.exception.type, event.exception.message, event.exception.stacktrace)';
+// Not every SDK records an exception. A span can have only a status message, for example for a timeout.
+const FAILURE = '(event:name = "exception" || (status = error && statusMessage != ""))';
+const FIELDS =
+  ' | select(event.exception.type, event.exception.message, event.exception.stacktrace, statusMessage, span.error.type)';
 
-/** The spans of a service with an exception. */
-export const serviceExceptions = (s: Service, attributes: Attributes) =>
-  s.kind === 'service' ? spans([...own(s, attributes), EXCEPTION]) + FIELDS : '';
+/** The calls to a service without spans of its own, for example a database. */
+const calls = (s: Service, peerAttributes: string[]) => {
+  const target = s.kind === 'client' ? '' : peer(s, peerAttributes);
+  return target ? [CALLER, target] : undefined;
+};
 
-/** The exceptions of the callee during the calls of the caller. A callee without spans has only the span of the caller. */
+/** The spans of a service with an exception or a status message. A database has only the spans of its callers. */
+export function serviceExceptions(s: Service, peerAttributes: string[], attributes: Attributes): string {
+  const conditions = s.kind === 'service' ? own(s, attributes) : calls(s, peerAttributes);
+  return conditions ? spans([...conditions, FAILURE]) + FIELDS : '';
+}
+
+/** The exceptions and status messages of the callee during the calls of the caller. A callee without spans has only the span of the caller. */
 export function relationExceptions(
   source: Service,
   target: Service,
@@ -145,22 +171,36 @@ export function relationExceptions(
 ): string {
   if (target.kind !== 'service') {
     return source.kind === 'service'
-      ? spans([...own(source, attributes), CALLER, peer(target, peerAttributes), EXCEPTION]) + FIELDS
+      ? spans([...own(source, attributes), CALLER, peer(target, peerAttributes), FAILURE]) + FIELDS
       : '';
   }
   const callee = own(target, attributes);
   if (source.kind !== 'service') {
     const root = spans([...callee, CALLEE, ROOT]);
-    return `(${spans([...callee, CALLEE, ROOT, EXCEPTION])} || (${root} >> ${spans([...callee, EXCEPTION])}))${FIELDS}`;
+    return `(${spans([...callee, CALLEE, ROOT, FAILURE])} || (${root} >> ${spans([...callee, FAILURE])}))${FIELDS}`;
   }
   const caller = spans([...own(source, attributes), proxy ? PROXY : CALLER]);
-  return `((${caller} > ${spans([...callee, CALLEE, EXCEPTION])}) || (${caller} > ${spans([...callee, CALLEE])} >> ${spans([...callee, EXCEPTION])}))${FIELDS}`;
+  return `((${caller} > ${spans([...callee, CALLEE, FAILURE])}) || (${caller} > ${spans([...callee, CALLEE])} >> ${spans([...callee, FAILURE])}))${FIELDS}`;
 }
+
+/** The failed requests to a service with these span attributes. A status code can be a number or a text in the traces. */
+export const causeQuery = (s: Service, values: Array<[string, string]>, attributes: Attributes) =>
+  spans([
+    ...own(s, attributes),
+    CALLEE,
+    ERROR,
+    ...values.map(([name, value]) =>
+      /^\d+$/.test(value)
+        ? `(span.${name} = ${value} || span.${name} = ${quote(value)})`
+        : `span.${name} = ${quote(value)}`
+    ),
+  ]);
 
 /** The traces with the same exception of a service. The numbers and IDs in the message can differ. */
 export function exceptionQuery(
   s: Service,
-  exception: { type: string; message: string },
+  exception: Pick<Exception, 'type' | 'message' | 'status'>,
+  peerAttributes: string[],
   attributes: Attributes
 ): string {
   const start = exception.message.slice(0, 200);
@@ -168,9 +208,10 @@ export function exceptionQuery(
     .split(VARIABLE_TEXT)
     .map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'))
     .join('.*');
+  const text = exception.status ? 'statusMessage' : 'event.exception.message';
   return spans([
-    ...own(s, attributes),
-    exception.type ? `event.exception.type = ${quote(exception.type)}` : '',
-    start ? `event.exception.message =~ ${quote(`(?s)${regex}${start === exception.message ? '' : '.*'}`)}` : '',
+    ...(s.kind === 'service' ? own(s, attributes) : (calls(s, peerAttributes) ?? [])),
+    exception.status ? ERROR : exception.type ? `event.exception.type = ${quote(exception.type)}` : '',
+    start ? `${text} =~ ${quote(`(?s)${regex}${start === exception.message ? '' : '.*'}`)}` : '',
   ]);
 }

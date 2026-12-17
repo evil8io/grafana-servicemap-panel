@@ -2,7 +2,9 @@ export interface Exception {
   type: string;
   message: string;
   stacktrace: string;
-  /** The number of spans with this exception in the traces that the search returned. */
+  /** The message is the status message of a span without an exception. */
+  status?: boolean;
+  /** The number of traces with this exception in the traces that the search returned. */
   count: number;
   /** The last span with this exception. */
   traceId: string;
@@ -48,33 +50,63 @@ export const infoOf = (
 export const VARIABLE_TEXT = /[0-9a-f]{8,}|\d+/gi;
 const same = (message: string) => message.replace(VARIABLE_TEXT, '#');
 
+/**
+ * The errors by type and message. A span without an exception has only a status message. Each service in a trace can
+ * report the same error again, so the count is the number of traces.
+ */
 export function groupExceptions(result: TraceSearch): Exception[] {
-  const groups = new Map<string, Exception>();
-  (result.traces ?? []).forEach((trace) =>
+  const groups = new Map<string, { latest: Exception; traces: Set<string> }>();
+  const add = (key: string, x: Exception) => {
+    const old = groups.get(key);
+    const latest = old && old.latest.time > x.time ? old.latest : x;
+    groups.set(key, {
+      latest: { ...latest, type: latest.type || x.type || (old?.latest.type ?? '') },
+      traces: (old?.traces ?? new Set()).add(x.traceId),
+    });
+  };
+  const found = (result.traces ?? []).flatMap((trace) =>
     (trace.spanSets ?? [])
       .flatMap((set) => set.spans ?? [])
-      .forEach((span) => {
-        const value = (name: string) =>
-          span.attributes?.find((a) => a.key === `exception.${name}`)?.value?.stringValue ?? '';
-        const exception = {
-          type: value('type'),
-          message: value('message'),
-          stacktrace: value('stacktrace'),
+      .map((span) => {
+        const value = (name: string) => span.attributes?.find((a) => a.key === name)?.value?.stringValue ?? '';
+        const [type, message] = [value('exception.type'), value('exception.message')];
+        const status = !type && !message;
+        return {
+          type: status ? value('error.type') : type,
+          message: status ? value('statusMessage') : message,
+          stacktrace: value('exception.stacktrace'),
+          ...(status ? { status } : {}),
           count: 1,
           traceId: trace.traceID,
           time: Number(span.startTimeUnixNano) / 1e6,
           trace: infoOf(trace, span),
         };
-        if (!exception.type && !exception.message) {
-          return;
-        }
-        const key = JSON.stringify([exception.type, same(exception.message)]);
-        const old = groups.get(key);
-        const latest = old && old.time > exception.time ? old : exception;
-        groups.set(key, { ...latest, count: (old?.count ?? 0) + 1 });
       })
   );
-  return [...groups.values()].sort((a, b) => b.count - a.count || b.time - a.time);
+  // An SDK often copies the exception to the status message of the parent spans, with or without the type.
+  const exceptions = new Map<string, string>();
+  found
+    .filter((x) => !x.status)
+    .forEach((x) => {
+      const key = JSON.stringify([x.type, same(x.message)]);
+      add(key, x);
+      [x.message, `${x.type}: ${x.message}`, `${x.type.split('.').pop()}: ${x.message}`]
+        .filter((text) => x.message && !exceptions.has(same(text)))
+        .forEach((text) => exceptions.set(same(text), key));
+    });
+  found
+    .filter((x) => x.status && x.message)
+    .forEach((x) => {
+      const key = exceptions.get(same(x.message));
+      if (key) {
+        groups.get(key)!.traces.add(x.traceId);
+      } else {
+        add(JSON.stringify([same(x.message)]), x);
+      }
+    });
+  return [...groups.values()]
+    .map(({ latest, traces }) => ({ ...latest, count: traces.size }))
+    .sort((a, b) => b.count - a.count || b.time - a.time);
 }
 
 /** The services in the traces. Undefined when the Tempo version does not report them. */
