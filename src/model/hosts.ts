@@ -101,6 +101,8 @@ export function findHost(row: Row, metrics: KnownHosts[]): (KubernetesHost & { s
     return undefined;
   }
   const host = metrics
+    // A caller outside Kubernetes can use the same address for another host, so an address needs a caller in a cluster.
+    .filter(({ location }) => !address || location.some((l) => l.includes('cluster') && text(row[`client_${l}`])))
     .map(({ location, byKey }) =>
       byKey.get(
         placed(

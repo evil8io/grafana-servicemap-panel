@@ -152,10 +152,10 @@ describe('buildServiceGraph', () => {
       services: [{ name: 'github', namespace: 'com' }],
       addresses: ['10.0.0.7', '10.0.0.8'],
     });
-    const service = (name: string, ip: string) => ({ namespace: 'data', service: name, cluster_ip: ip });
-    // Two clusters use the second address for different services.
+    const service = (name: string, ip: string) => ({ cluster: 'eu', namespace: 'data', service: name, cluster_ip: ip });
+    // The metrics contain two services for the second address.
     const rows = [service('mongodb', '10.0.0.7'), service('a', '10.0.0.8'), service('b', '10.0.0.8')];
-    const hosts = [hostsOfServices(rows, [])];
+    const hosts = [hostsOfServices(rows, ['cluster'])];
     const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
     expect([...graph.services.values()].filter((s) => s.kind !== 'service').map((s) => [s.name, s.rate])).toEqual([
       ['mongodb', 7],
@@ -183,6 +183,25 @@ describe('buildServiceGraph', () => {
       ['redis', 'us', 'cache'],
       ['10.0.0.7', 'Databases'],
     ]);
+  });
+
+  it('does not use the addresses of a cluster for a caller outside Kubernetes', () => {
+    const type = { connection_type: 'database', client_cluster: '' };
+    const total = [row('shop/vm', '10.0.0.7', 1, type), row('shop/vm', 'postgres', 1, type)];
+    const services = [
+      { cluster: 'eu', namespace: 'data', service: 'mongodb', cluster_ip: '10.0.0.7' },
+      { cluster: 'eu', namespace: 'shop', service: 'postgres', cluster_ip: '10.0.0.8' },
+    ];
+    const names = (groupBy: string[], location: string[]) =>
+      [...buildServiceGraph(tables(total), groupBy, [hostsOfServices(services, location)]).services.values()]
+        .filter((s) => s.kind === 'database')
+        .map((s) => [s.name, s.namespace]);
+    expect(names(['cluster', 'service_namespace'], ['cluster'])).toEqual([
+      ['10.0.0.7', ''],
+      ['postgres', ''],
+    ]);
+    // Without a group for the cluster, the panel cannot see where the caller is.
+    expect(names(['service_namespace'], [])[0]).toEqual(['10.0.0.7', '']);
   });
 
   it('shows a message broker with spans of its own one time, in its namespace', () => {
