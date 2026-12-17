@@ -46,8 +46,8 @@ export const infoOf = (
   services: Object.keys(trace.serviceStats ?? {}),
 });
 
-/** Two messages that differ only in numbers and IDs are the same exception. */
-export const VARIABLE_TEXT = /[0-9a-f]{8,}|\d+/gi;
+/** Two messages that differ only in numbers, IDs, and the text values of JSON are the same exception. */
+export const VARIABLE_TEXT = /(?<=":\s?")[^"]*|[0-9a-f]{8,}|\d+/gi;
 const same = (message: string) => message.replace(VARIABLE_TEXT, '#');
 
 /**

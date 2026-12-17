@@ -284,6 +284,23 @@ describe('problemOrigins', () => {
     expect(problemOrigins(graph, limits).map((o) => [o.service.name, o.isNew])).toEqual([['db', false]]);
   });
 
+  it('finds the caller when the other callers of a database do not have errors', () => {
+    const total = [
+      row('a/web', 'a/bid', 10),
+      row('a/bid', 'db', 10, { connection_type: 'database' }),
+      row('a/price', 'db', 10, { connection_type: 'database' }),
+    ];
+    const names = (...values: number[]) => {
+      const failed = total.map((r, i) => ({ ...r, value: values[i] }));
+      return problemOrigins(build(total, { failed }), limits).map((o) => o.service.name);
+    };
+    expect(names(2, 2, 0)).toEqual(['bid']);
+    expect(names(2, 2, 2)).toEqual(['db']);
+    // Almost all calls are from one caller, so the other caller does not show that the database is healthy.
+    total[2].value = 0.1;
+    expect(names(2, 2, 0)).toEqual(['db']);
+  });
+
   it('finds a slow database below slow services', () => {
     const total = [row('a/web', 'a/api', 10), row('a/api', 'users', 10, { connection_type: 'database' })];
     const at = (x: number, y: number) => ({

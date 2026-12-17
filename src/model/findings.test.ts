@@ -88,6 +88,26 @@ describe('findings', () => {
     ]);
   });
 
+  it('compares the callers of a database with constant errors', () => {
+    const before = { isNew: false, errors: false, slower: 1 };
+    const database = {
+      ...service(stats(10, 0.4, 1), { earlier: stats(10, 0.4, 1) }),
+      kind: 'database' as const,
+    };
+    const calls = [4, 0].map((failed, i) => ({
+      ...stats(5, failed / 10, 1),
+      source: `caller ${i}`,
+      target: 'cart',
+      callerP95: null,
+      change: { ...before, earlier: stats(5, failed / 10, 1) },
+    }));
+    const services = new Map(calls.map((c) => [c.source, { id: c.source, name: c.source } as Service]));
+    expect(findings(database, { ...graph, calls, services }, undefined, limits, {}, text)).toEqual([
+      'cart does not send traces, so its callers measured these values.',
+      'Only caller 0 of 2 callers sees the problem, which points to it and not to cart.',
+    ]);
+  });
+
   it('does not explain a healthy service', () => {
     expect(findings(service(stats(10, 0, 1), {}), graph, undefined, limits, {}, text)).toEqual([]);
   });

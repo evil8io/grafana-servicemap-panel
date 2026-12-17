@@ -1,7 +1,7 @@
 import type { Series } from '../data/api';
 import { Marks, Service, ServiceGraph } from '../types';
 import { ServiceEvent } from './events';
-import { errorLevel, errorShare, levelOf, Limits, slowLevel } from './graph';
+import { comparedCallers, errorLevel, errorShare, levelOf, Limits, severity, slowLevel } from './graph';
 
 /** A value that is above the limit in this share of the time counts as above the limit. */
 const SUSTAINED = 0.8;
@@ -37,20 +37,6 @@ export interface Evidence {
   events?: ServiceEvent[];
 }
 
-/** The callers of a service without spans. Their number shows if the problem is in the service or in one of them. */
-function callersOf(service: Service, graph: ServiceGraph, limits: Limits) {
-  return graph.calls
-    .filter((c) => c.target === service.id && c.source !== service.id && c.change?.earlier && c.rate)
-    .map((c) => {
-      const before = c.change!.earlier!.p95;
-      return {
-        name: graph.services.get(c.source)!.name,
-        // Each caller can have only a few calls, so the number of calls does not count here.
-        affected: levelOf(c, limits) > 1 || (c.p95 !== null && !!before && c.p95 >= before * limits.slow),
-      };
-    });
-}
-
 const MINUTE = 60000;
 /** The values of the graphs are averages of some minutes, so a change is visible a bit later than its cause. */
 const after = (time: number, e: ServiceEvent) => time - e.time > -MINUTE && time - e.time < 10 * MINUTE;
@@ -83,10 +69,12 @@ export function findings(
     return ` since ${text.clock(time)}${event ? `, right after ${event} at ${text.clock(cause.time)}` : ''}`;
   };
   const lines: string[] = [];
-  const callers = service.kind === 'service' ? [] : callersOf(service, graph, limits);
-  if (service.kind !== 'service' && (slow || failing)) {
+  // The comparison of the callers is also useful for errors that were there before.
+  const errors = severity(service, limits) > 1;
+  if (service.kind !== 'service' && (slow || errors)) {
+    const callers = comparedCallers(service, graph, limits, { errors, slow });
     lines.push(`${service.name} does not send traces, so its callers measured these values.`);
-    const bad = callers.filter((x) => x.affected).map((x) => x.name);
+    const bad = callers.filter((x) => x.affected).map((x) => x.service.name);
     if (callers.length > 1 && bad.length === callers.length) {
       lines.push(`All ${callers.length} callers see the problem, which points to ${service.name}.`);
     } else if (callers.length > 1 && bad.length) {

@@ -189,6 +189,20 @@ describe('exceptions', () => {
     );
   });
 
+  it('groups messages that differ only in the values of JSON', () => {
+    const message = (bidder: string) => `Cannot read {"bidder":"${bidder}","id":"a-b"} at row 1`;
+    const spans = ['user-254', '', 'web'].map((x, i) => spanOf(i, { statusMessage: message(x) }));
+    const errors = groupExceptions({ traces: spans.map((x, i) => ({ traceID: `${i}`, spanSets: [{ spans: [x] }] })) });
+    expect(errors).toMatchObject([{ count: 3 }]);
+    // The search of one message also finds the other messages.
+    const cart = { name: 'cart', namespace: '', kind: 'service', identities: [] } as unknown as Service;
+    for (const status of ['user-254', ''].map((x) => ({ type: '', message: message(x), status: true }))) {
+      expect(exceptionQuery(cart, status, [], attributesOf([]))).toContain(
+        JSON.stringify('(?s)Cannot read \\{"bidder":".*","id":".*"\\} at row .*')
+      );
+    }
+  });
+
   it('adds a status message with the text of an exception to the exception', () => {
     const exception = { 'exception.type': 'urllib.error.HTTPError', 'exception.message': 'HTTP Error 500' };
     const traces = [
