@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.3.0...v0.3.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* show all messages of a message broker ([#22](https://github.com/evil8io/grafana-servicemap-panel/issues/22)) ([bdad516](https://github.com/evil8io/grafana-servicemap-panel/commit/bdad5162302f61a7aeaee760e19955f863cb8244))
+
 ## [0.3.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.2.0...v0.3.0) (2026-12-16)
 
 
