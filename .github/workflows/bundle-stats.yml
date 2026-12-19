@@ -9,14 +9,20 @@ on:
     branches:
       - main
 
-permissions:
-  contents: read
-  pull-requests: write
-  actions: read
+permissions: {}
+
+concurrency:
+  group: bundle-stats-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   compare:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
 
     steps:
       - name: Checkout repository
