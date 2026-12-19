@@ -4,7 +4,8 @@
     "config:recommended",
     "helpers:pinGitHubActionDigestsToSemver",
     "group:allNonMajor",
-    ":disableDependencyDashboard"
+    ":disableDependencyDashboard",
+    "local>evil8io/.github//renovate/automerge-non-major"
   ],
   "labels": ["renovate"],
   "rebaseWhen": "behind-base-branch",
