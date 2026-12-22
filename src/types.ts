@@ -131,10 +131,10 @@ export interface Change {
 export interface Identity {
   name: string;
   labels: Record<string, string>;
-  /** The namespace of the callers, for a host with a short name. Another namespace can have a host with the same name. */
-  callerNamespace?: string;
-  /** The namespace of the callees, for a caller with a short name. */
-  calleeNamespace?: string;
+  /** The side of the relations that has this name, for a name without labels. */
+  side?: 'client' | 'server';
+  /** The labels of the other side, for a short name. Another group can have a host with the same name. */
+  other?: Record<string, string>;
 }
 
 export interface Service extends Stats {

@@ -46,15 +46,17 @@ export const swapSides = (row: Row): Row =>
   );
 
 /**
- * The values of db.system.name in the OpenTelemetry conventions. Tempo uses the value as the name of a database when the
- * client does not send an address.
+ * The values of db.system.name and of the older db.system in the OpenTelemetry conventions. Tempo uses the value as the
+ * name of a database when the client does not send an address.
  */
 const DATABASE_SYSTEMS = new Set(
   (
     'actian.ingres aws.dynamodb aws.redshift azure.cosmosdb cassandra clickhouse cockroachdb couchbase couchdb derby ' +
     'elasticsearch firebirdsql gcp.spanner geode h2database hbase hive hsqldb ibm.db2 ibm.informix ibm.netezza influxdb ' +
     'instantdb intersystems.cache mariadb memcached microsoft.sql_server mongodb mysql neo4j opensearch oracle.db ' +
-    'other_sql postgresql redis sap.hana sap.maxdb softwareag.adabas sqlite teradata trino'
+    'other_sql postgresql redis sap.hana sap.maxdb softwareag.adabas sqlite teradata trino ' +
+    'adabas cosmosdb db2 dynamodb firebird h2 hanadb informix ingres intersystems_cache maxdb mssql netezza oracle ' +
+    'redshift spanner sybase vertica'
   ).split(' ')
 );
 

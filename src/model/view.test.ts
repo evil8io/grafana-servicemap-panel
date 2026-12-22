@@ -88,6 +88,25 @@ describe('TraceQL', () => {
     );
   });
 
+  it('finds the consumers of a broker with and without spans of its own', () => {
+    const loose = { name: 'nats', labels: {}, side: 'client' as const };
+    const worker = '{ resource.service.name = "worker" && resource.service.namespace = "shop" && ';
+    const silent = relationQuery(
+      service('nats', { kind: 'broker', identities: [loose] }),
+      service('worker'),
+      false,
+      [],
+      none
+    );
+    expect(silent).toBe(`${worker}(kind = server || kind = consumer) && nestedSetParent < 0 }`);
+    const own = { name: 'nats', labels: { service_namespace: 'shop' } };
+    const broker = (...identities: Array<typeof own | typeof loose>) =>
+      relationQuery(service('nats', { kind: 'broker', identities }), service('worker'), false, [], none);
+    expect(broker(own)).toContain('resource.service.name = "nats"');
+    expect(broker(own)).not.toContain('nestedSetParent');
+    expect(broker(own, loose)).toBe(`(${broker(own)}) || ${silent}`);
+  });
+
   it('limits the calls to the group when the attribute is known', () => {
     const eu = {
       identities: [{ name: 'cart', labels: { k8s_cluster_name: 'eu', team: 'a', service_namespace: 'shop' } }],

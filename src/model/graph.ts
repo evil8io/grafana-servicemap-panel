@@ -15,6 +15,7 @@ import {
   VisibleGraph,
 } from '../types';
 import { findHost, isMessagingSystem, KnownHosts, swapSides, UNKNOWN_CALLER, unnamedDatabase } from './hosts';
+import { onSide } from './promql';
 import { columnsOf, onlyOuterGroups, withoutRelations } from './placement';
 
 export type Row = Record<string, string | number | null | undefined>;
@@ -151,42 +152,34 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     // A host is a service without spans.
     const found = kind === 'external' || kind === 'client' ? ('host' as Kind) : kind;
     const view = side === 'client' ? swapSides(row) : row;
-    const own = findHost(view, hosts) ?? (kind === 'database' ? unnamedDatabase(view) : undefined);
-    if (own) {
-      return {
-        ...known,
-        name: own.name,
-        namespace: own.namespace,
-        labels: labels.map(({ label }) => ({
-          label,
-          value: label.includes('namespace')
-            ? own.namespace
-            : LOCATION.test(label)
-              ? text(view[`client_${label}`])
-              : '',
-        })),
-        kind: found,
-        identity: own.short
-          ? { ...identity, [side === 'client' ? 'calleeNamespace' : 'callerNamespace']: own.namespace }
-          : identity,
-      };
+    const unnamed = kind === 'database' ? unnamedDatabase(view) : undefined;
+    // The DNS name of a Kubernetes Service contains the namespace.
+    const dns = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
+    const own =
+      findHost(view, hosts) ?? unnamed ?? (dns ? { name: dns[1], namespace: dns[2], short: false } : undefined);
+    // The peer attributes of a server span can contain the address of the service itself, which is not its caller.
+    const isCallee =
+      side === 'client' && own?.name === text(row.server) && own.namespace === text(row.server_service_namespace);
+    if (!own || isCallee) {
+      return { ...known, kind };
     }
-    const host = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
-    if (host) {
-      // The DNS name of a Kubernetes Service contains the namespace.
-      const own = labels.map(({ label }) => ({
+    const places = labels.map(({ label }) => {
+      const value = text(view[`client_${label}`]);
+      return {
         label,
-        value: label.includes('namespace') ? host[2] : LOCATION.test(label) ? text(view[`client_${label}`]) : '',
-      }));
-      return {
-        ...known,
-        name: host[1],
-        namespace: host[2],
-        labels: own,
-        kind: found,
+        value:
+          own === unnamed ? value : label.includes('namespace') ? own.namespace : LOCATION.test(label) ? value : '',
       };
-    }
-    return { ...known, kind };
+    });
+    const others = Object.fromEntries(places.filter((l) => l.value).map((l) => [l.label, l.value]));
+    return {
+      ...known,
+      name: own.name,
+      namespace: own.namespace,
+      labels: places,
+      kind: found,
+      identity: { ...identity, side, ...(own.short ? { other: { service_namespace: own.namespace, ...others } } : {}) },
+    };
   };
 
   const serviceOf = (row: Row, side: 'client' | 'server'): Service => {
@@ -339,10 +332,11 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
   });
   const virtual = [...services.values()].filter((x) => isVirtual(x) && x.rate !== null);
   const latencies = new Map(tables.calleeP95.map((row) => [text(row.server), row.value]));
+  const calleeName = (x: Service) => onSide(x.identities, 'server')[0].name;
   virtual.forEach((x) => {
-    const shared = virtual.filter((y) => y.identities[0].name === x.identities[0].name).length > 1;
-    if (!shared && x.identities.length === 1) {
-      addLatency(x, latencies.get(x.identities[0].name));
+    const shared = virtual.filter((y) => calleeName(y) === calleeName(x)).length > 1;
+    if (!shared && onSide(x.identities, 'server').length === 1) {
+      addLatency(x, latencies.get(calleeName(x)));
       return;
     }
     // The same host name in two groups is two hosts. The metrics do not separate them, so the slowest relation counts.
