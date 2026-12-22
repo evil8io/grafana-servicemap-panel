@@ -1,6 +1,6 @@
 import type { Series } from '../data/api';
 import { Call, Service, ServiceGraph } from '../types';
-import { buildServiceGraph, NO_TABLES } from './graph';
+import { buildServiceGraph, isPartOf, NO_TABLES } from './graph';
 import { extend, NOTHING } from './requests';
 
 /** A relation from a producer to a consumer in the last day. The times are in milliseconds. */
@@ -14,10 +14,6 @@ interface Consumer {
 }
 
 const receiverOf = (x: Consumer) => x.graph.services.get(x.call.target)!.identities[0];
-/** True when some labels are absent and the others are equal. */
-const isPartOf = (part: Record<string, string>, all: Record<string, string>) =>
-  Object.values(part).some((value) => !value) && Object.entries(part).every(([l, value]) => !value || value === all[l]);
-
 function toConsumers(series: Series[], groupBy: string[]): Consumer[] {
   return series.flatMap(({ labels, times, values }) => {
     const points = times.map((time, i) => ({ time, value: values[i] ?? 0 })).filter((p) => p.value > 0);

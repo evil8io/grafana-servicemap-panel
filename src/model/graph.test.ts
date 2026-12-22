@@ -282,6 +282,28 @@ describe('buildServiceGraph', () => {
     expect(named(graph, 'billing')).toMatchObject({ kind: 'host', p95: 0.06, out: 1 });
   });
 
+  it('adds the calls without a namespace to the service with all labels', () => {
+    const incomplete = { server_service_namespace: '' };
+    const total = [
+      row('shop/web', 'shop/cart', 1, incomplete),
+      row('shop/web', 'shop/cart', 5),
+      row('shop/web', 'shop/mail', 2, incomplete),
+      row('shop/web', 'shop/api', 3),
+      row('shop/web', 'blog/api', 4),
+      row('shop/web', 'shop/api', 1, incomplete),
+    ];
+    const graph = build(total);
+    const found = [...graph.services.values()].filter((s) => s.name !== 'web');
+    expect(found.map((s) => [s.name, s.namespace, s.rate])).toEqual([
+      ['cart', 'shop', 6],
+      ['mail', '', 2],
+      ['api', 'shop', 3],
+      ['api', 'blog', 4],
+      ['api', '', 1],
+    ]);
+    expect(found[0].identities.map((i) => i.labels.service_namespace)).toEqual(['shop', '']);
+  });
+
   it('shows an unnamed database for each namespace', () => {
     const database = { connection_type: 'database' };
     const graph = build([

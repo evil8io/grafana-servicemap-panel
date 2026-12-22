@@ -5,6 +5,7 @@ import {
   EdgeData,
   Group,
   GroupState,
+  Identity,
   Kind,
   Marks,
   Origin,
@@ -82,6 +83,10 @@ export const levelOf = (s: Changed, limits: Limits) =>
   s.stopped ? 3 : Math.max(errorLevel(s, limits), slowLevel(s, limits));
 export const hasProblem = (s: Changed, limits: Limits) => severity(s, limits) > 1 || levelOf(s, limits) > 1;
 
+/** True when some labels are absent and the others are equal. */
+export const isPartOf = (part: Record<string, string>, all: Record<string, string>) =>
+  Object.values(part).some((value) => !value) && Object.entries(part).every(([l, value]) => !value || value === all[l]);
+
 /** The map puts the known hosts in their namespace. */
 export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: KnownHosts[] = []): ServiceGraph {
   const services = new Map<string, Service>();
@@ -123,6 +128,25 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     }
   });
 
+  const labelsOfSide = (row: Row, side: 'client' | 'server') =>
+    Object.fromEntries(['service_namespace', ...groupBy].map((l) => [l, text(row[`${side}_${l}`])]));
+  // Spans can be without a namespace for a short time, for example after the start of a pod or a collector.
+  const complete = new Map<string, Map<string, Record<string, string>>>();
+  tables.total.forEach((row) =>
+    (['client', 'server'] as const).forEach((side) => {
+      const labels = labelsOfSide(row, side);
+      if (labels.service_namespace) {
+        const name = text(row[side]);
+        complete.set(name, (complete.get(name) ?? new Map()).set(JSON.stringify(labels), labels));
+      }
+    })
+  );
+  const completeLabels = (row: Row, side: 'client' | 'server') => {
+    const own = labelsOfSide(row, side);
+    const found = [...(complete.get(text(row[side]))?.values() ?? [])].filter((all) => isPartOf(own, all));
+    return !own.service_namespace && found.length === 1 ? found[0] : undefined;
+  };
+
   const describe = (row: Row, side: 'client' | 'server') => {
     const raw = text(row[side]);
     const labels = groupBy.map((label) => ({ label, value: text(row[`${side}_${label}`]) }));
@@ -133,7 +157,14 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     };
     const known = { name: raw, namespace, labels, identity, kind: 'service' as Kind };
     if (hasLabels(row, side) || instrumented.has(raw)) {
-      return known;
+      const all = hasLabels(row, side) ? completeLabels(row, side) : undefined;
+      return all
+        ? {
+            ...known,
+            namespace: all.service_namespace,
+            labels: groupBy.map((label) => ({ label, value: all[label] })),
+          }
+        : known;
     }
     if (side === 'client' && raw === UNKNOWN_CALLER) {
       return { ...known, kind: 'client' as Kind };
@@ -221,9 +252,10 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     }
     const identity = JSON.stringify(d.identity);
     if (!service.identities.some((i) => JSON.stringify(i) === identity)) {
+      const known = (i: Identity) => Object.values(i.labels).filter(Boolean).length;
       // The labels of the first identity limit the queries to one cluster.
-      const first = Object.values(d.identity.labels).some(Boolean);
-      service.identities.splice(first ? 0 : service.identities.length, 0, d.identity);
+      service.identities.push(d.identity);
+      service.identities.sort((a, b) => known(b) - known(a));
     }
     return service;
   };
