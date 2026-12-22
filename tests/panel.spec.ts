@@ -25,6 +25,15 @@ test.describe('demo shop', () => {
     await expect(details).toContainText('Callees');
   });
 
+  test('keeps the keyboard focus on a group that opens and closes', async ({ page }) => {
+    const closed = page.getByRole('button', { name: /^Open checkout/ }).first();
+    await closed.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: /^Close checkout/ }).first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(closed).toBeFocused();
+  });
+
   test('keeps the lines after a refresh in the background', async ({ page }) => {
     const lines = page.locator('.react-flow__edge path');
     await expect(lines.first()).toBeAttached();
