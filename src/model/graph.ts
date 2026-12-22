@@ -15,7 +15,7 @@ import {
   VisibleGraph,
 } from '../types';
 import { findHost, KnownHosts } from './hosts';
-import { columnsOf, onlyOuterGroup, withoutRelations } from './placement';
+import { columnsOf, onlyOuterGroups, withoutRelations } from './placement';
 
 export type Row = Record<string, string | number | null | undefined>;
 export interface Tables {
@@ -86,12 +86,12 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
   const services = new Map<string, Service>();
   const groups = new Map<string, Group>();
 
-  const addGroups = (path: Array<{ label: string; value: string }>) => {
+  const addGroups = (path: Array<{ label: string; value: string; kind?: Kind }>) => {
     let parent: string | null = null;
-    return path.map(({ label, value }, depth) => {
+    return path.map(({ label, value, kind }, depth) => {
       const id: string = JSON.stringify([parent, label, value]);
       if (!groups.has(id)) {
-        groups.set(id, { id, title: value, label, depth, parent, groups: [], services: [] });
+        groups.set(id, { id, title: value, label, kind, depth, parent, groups: [], services: [] });
         if (parent) {
           groups.get(parent)!.groups.push(id);
         }
@@ -180,7 +180,7 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     const d = describe(row, side);
     const title = KIND_GROUP[d.kind];
     const own = d.labels.filter((l) => l.value);
-    const path = title && !own.length ? [{ label: '', value: title }] : own;
+    const path = title && !own.length ? [{ label: '', value: title, kind: d.kind }] : own;
     const id = JSON.stringify([
       ...path.map((p) => [p.label, p.value]),
       path.some((p) => p.label === 'service_namespace') ? '' : d.namespace,
@@ -739,7 +739,7 @@ export function buildVisibleGraph(
 ): VisibleGraph {
   const closedFrom = closedDepth(graph, collapseAbove);
   // On a large map, the outer groups start closed. The user can close such a group again only when it has a box.
-  const onlyOuter = closedFrom > 0 ? onlyOuterGroup(graph) : undefined;
+  const onlyOuter = onlyOuterGroups(graph).filter((id) => graph.groups.get(id)!.depth < closedFrom);
   const cards = new Map<string, CardData>();
   const cardOf = new Map<string, string>();
   const open = new Map<string, number>();
@@ -749,7 +749,7 @@ export function buildVisibleGraph(
   const placeOf = (path: string[], parent: string, name: string) =>
     path
       .slice(path.indexOf(parent) + 1)
-      .filter((id) => id !== onlyOuter)
+      .filter((id) => !onlyOuter.includes(id))
       .map((id) => graph.groups.get(id)!.title)
       .filter((title) => title !== name)
       .join(' / ');
@@ -781,7 +781,7 @@ export function buildVisibleGraph(
     const innermost = !group.groups.length && closedFrom !== Infinity;
     const isOpen = state.get(group.id) ?? !(innermost || group.depth >= closedFrom);
     if (isOpen) {
-      const box = group.id === onlyOuter ? parent : group.id;
+      const box = onlyOuter.includes(group.id) ? parent : group.id;
       if (box) {
         open.set(box, ids.length);
       }
@@ -814,7 +814,8 @@ export function buildVisibleGraph(
         origin: origins.sort((a, b) => (a.rank ?? 1) - (b.rank ?? 1))[0],
         events: own.flatMap((m) => m.events ?? []).sort((a, b) => a.time - b.time),
         alerts: own.flatMap((m) => m.alerts ?? []),
-        entry: entry || undefined,
+        // Clients without calls in the last minutes still call the group.
+        entry: own.some((m) => m.entry !== undefined) ? entry : undefined,
         context: own.length === ids.length && own.every((m) => m.context),
       },
       words: (!group.label && KIND_WORDS[all[0].kind]) || 'services',
@@ -889,12 +890,5 @@ export function buildVisibleGraph(
       );
     }
   });
-  // An outer group without a card that has a line does not have a box.
-  const filled = new Set(
-    [...cards.values()].flatMap(({ parent }) =>
-      loose.includes(parent) ? [parent] : parent ? pathOf(graph, parent) : []
-    )
-  );
-  [...open.keys()].filter((id) => !filled.has(id)).forEach((id) => open.delete(id));
   return { ...drawn, onlyOuter, loose, ...columnsOf(graph, drawn) };
 }

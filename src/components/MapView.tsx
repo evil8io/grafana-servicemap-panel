@@ -360,7 +360,9 @@ export function MapView(props: Props) {
           id,
           title: g.title,
           parent:
-            g.parent && g.parent !== placed.visible.onlyOuter ? placed.graph.groups.get(g.parent)?.title : undefined,
+            g.parent && !placed.visible.onlyOuter.includes(g.parent)
+              ? placed.graph.groups.get(g.parent)?.title
+              : undefined,
           logo: logos.get(id),
           label: g.label,
           size: count,

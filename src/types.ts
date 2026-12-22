@@ -199,6 +199,8 @@ export interface Group {
   id: string;
   title: string;
   label: string;
+  /** The kind of the services in a group that is not from a label, for example the databases outside of a cluster. */
+  kind?: Kind;
   depth: number;
   parent: string | null;
   groups: string[];
@@ -252,10 +254,12 @@ export interface VisibleGraph {
   edges: EdgeData[];
   /** The groups with a box, with their number of services. */
   open: Map<string, number>;
-  /** The outer group that contains all inner groups. It does not have a box. */
-  onlyOuter?: string;
+  /** The outer groups that contain the complete map. They do not have a box. */
+  onlyOuter: string[];
   /** The cards and the open groups without a line. They are in a grid below the map. */
   loose: string[];
+  /** The clients without spans. They are in their own column before the first column. */
+  clients: string[];
   /** The cards in the first and the last column. */
   first: string[];
   last: string[];

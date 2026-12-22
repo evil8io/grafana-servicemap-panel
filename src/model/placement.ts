@@ -1,34 +1,46 @@
-import { Box, CardData, EdgeData, Group, ServiceGraph } from '../types';
+import { Box, CardData, EdgeData, Group, ServiceGraph, VisibleGraph } from '../types';
 
 /**
- * The outer group that contains all inner groups. Its box would be around the complete map and its name would be on each
- * inner group. The count uses all groups, also those without a service in the focus, so that a focus on one of two
- * clusters does not remove the name of the cluster. Databases and external hosts have a group without a label.
+ * The outer groups that contain the complete map, for example one environment and its only cluster. Their boxes would be
+ * around the complete map and their names would be on each inner group. The count uses all groups, also those without a
+ * service in the focus, so that a focus on one of two clusters does not remove the name of the cluster. The groups of
+ * databases and external hosts do not count, because they do not contain a part of the other services.
  */
-export function onlyOuterGroup(graph: ServiceGraph): string | undefined {
-  const outer = [...graph.groups.values()].filter((g) => !g.parent && g.label);
-  return outer.length === 1 && outer[0].groups.length ? outer[0].id : undefined;
+export function onlyOuterGroups(graph: ServiceGraph): string[] {
+  const only: Group[] = [];
+  let level = [...graph.groups.values()].filter((g) => !g.parent && !g.kind);
+  while (level.length === 1 && level[0].groups.length) {
+    only.push(level[0]);
+    level = level[0].services.length ? [] : level[0].groups.map((id) => graph.groups.get(id)!);
+  }
+  return only.map((g) => g.id);
 }
 
 type Drawn = { cards: Map<string, CardData>; open: Map<string, number>; edges: EdgeData[] };
 const isRelation = (e: EdgeData) => e.source !== e.target;
 
 /**
- * The cards and the open groups without a line to another card. A group with a line stays complete, so that all its
- * services are at one location. An outer group does not stay complete, because it can contain most of the map.
+ * The cards and the open groups without a line to another card. An inner group with a line stays complete, so that all its
+ * services are at one location. An outer group with a line does not stay complete, because it can contain most of the map.
  */
 export function withoutRelations(graph: ServiceGraph, { cards, open, edges }: Drawn): string[] {
-  const linked = new Set(edges.filter(isRelation).flatMap((e) => [e.source, e.target]));
-  const planes = [...open.keys()].map((id) => graph.groups.get(id)!);
-  const inside = (parent: string) => [...cards.values()].filter((c) => c.parent === parent);
+  const filled = new Set<string>();
+  const fill = (id: string | null) => {
+    if (id && !filled.has(id)) {
+      filled.add(id);
+      fill(cards.get(id)?.parent ?? graph.groups.get(id)?.parent ?? null);
+    }
+  };
+  edges.filter(isRelation).forEach((e) => [e.source, e.target].forEach(fill));
+  // The outer group moves to the grid with all its content, so its content does not move by itself.
+  const moves = (id: string, parent: string) =>
+    !filled.has(id) && (!open.has(parent) || (filled.has(parent) && !!graph.groups.get(parent)!.groups.length));
   const title = (id: string) => cards.get(id)?.title ?? graph.groups.get(id)!.title;
-  const isInner = (g: Group) => !g.groups.length;
-  const loose = [...cards.values()].filter(
-    (c) => !linked.has(c.id) && !(open.has(c.parent) && isInner(graph.groups.get(c.parent)!))
-  );
-  const groups = planes.filter((g) => isInner(g) && inside(g.id).every((c) => !linked.has(c.id)));
   const sorted = (ids: string[]) => ids.sort((a, b) => title(a).localeCompare(title(b)));
-  return [...sorted(loose.map((c) => c.id)), ...sorted(groups.map((g) => g.id))];
+  return [
+    ...sorted([...cards.values()].filter((c) => moves(c.id, c.parent)).map((c) => c.id)),
+    ...sorted([...open.keys()].filter((id) => moves(id, graph.groups.get(id)!.parent ?? ''))),
+  ];
 }
 
 /** An entry point calls at least this number of services or groups. */
@@ -37,11 +49,14 @@ const MIN_CALLEES = 3;
 const CALLEES_PER_CALLER = 2;
 
 /**
- * The cards for the first and the last column. The metrics do not show which service is an entry point, and health checks
+ * The cards with a fixed column. The metrics do not show which service is an entry point, and health checks
  * also come from clients without spans. So an entry point also calls clearly more services than call it. The rule does not
  * use the rates, because the columns would change with the traffic.
  */
-export function columnsOf(graph: ServiceGraph, { cards, open, edges }: Drawn): { first: string[]; last: string[] } {
+export function columnsOf(
+  graph: ServiceGraph,
+  { cards, open, edges }: Drawn
+): Pick<VisibleGraph, 'clients' | 'first' | 'last'> {
   const callees = new Map<string, Set<string>>();
   const callers = new Map<string, Set<string>>();
   const add = (map: Map<string, Set<string>>, id: string, other: string) =>
@@ -66,20 +81,18 @@ export function columnsOf(graph: ServiceGraph, { cards, open, edges }: Drawn): {
   const isInner = (parent: string) => open.has(parent) && !graph.groups.get(parent)!.groups.length;
   // An open group moves to the first column together with its entry point.
   const blockOf = (c: CardData) => (isInner(c.parent) ? c.parent : c.id);
-  const related = new Set(
+  const lines = new Set(
     edges.filter(isRelation).flatMap(({ source, target }) => {
       const blocks = [source, target].map((id) => blockOf(cards.get(id)!));
       return [`${source} ${target}`, ...(blocks[0] === blocks[1] ? [] : [blocks.join(' ')])];
     })
   );
-  const areRelated = (a: string, b: string) => related.has(`${a} ${b}`) || related.has(`${b} ${a}`);
-  // Two services or groups with a line between them cannot be in the same column.
+  const calls = (a: CardData, b: CardData) =>
+    lines.has(blockOf(a) === blockOf(b) ? `${a.id} ${b.id}` : `${blockOf(a)} ${blockOf(b)}`);
+  // Two services or groups with a line between them cannot be in the same column. The caller is before the callee.
   const isFirst = (c: CardData) =>
     entries.every(
-      (other) =>
-        other === c ||
-        !(areRelated(c.id, other.id) || areRelated(blockOf(c), blockOf(other))) ||
-        count(callees, c.id) > count(callees, other.id)
+      (other) => other === c || !calls(other, c) || (calls(c, other) && count(callees, c.id) > count(callees, other.id))
     );
   const ends = new Set(
     all
@@ -89,6 +102,7 @@ export function columnsOf(graph: ServiceGraph, { cards, open, edges }: Drawn): {
   // The last column for a database in an open group would make the box of the group as wide as the map.
   const isAlone = ({ parent }: CardData) => !isInner(parent) || all.every((c) => c.parent !== parent || ends.has(c.id));
   return {
+    clients: all.filter((c) => kindOf(c) === 'client' && !count(callers, c.id)).map((c) => c.id),
     first: entries.filter(isFirst).map((c) => c.id),
     last: all.filter((c) => ends.has(c.id) && isAlone(c)).map((c) => c.id),
   };
@@ -111,8 +125,9 @@ export interface Grid {
 
 /** The width of a grid that has about the proportions of a panel. */
 export const gridWidth = (items: Item[]) => {
-  const widest = Math.max(0, ...items.map((i) => i.w));
-  return Math.ceil(Math.sqrt(items.length / 2)) * (widest + GAP) - GAP;
+  const widths = items.map((i) => i.w);
+  const average = widths.reduce((sum, w) => sum + w, 0) / Math.max(1, items.length);
+  return Math.max(0, ...widths, Math.ceil(Math.sqrt(items.length / 2)) * (average + GAP) - GAP);
 };
 
 /** Puts the items in rows from left to right. */
