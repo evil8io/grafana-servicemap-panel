@@ -1,7 +1,7 @@
 import { Filter, Identity } from '../types';
 import { Row, Tables } from './graph';
 import { label, Names, normal } from './names';
-import { both, parseMatchers, Window } from './promql';
+import { both, onSide, parseMatchers, Window } from './promql';
 import { metricSelector, serviceLabel } from './spanMetrics';
 
 /**
@@ -106,7 +106,7 @@ export function producerQueries(p: Producers, groupBy: string[], window: Window)
 
 /** The throughput and the errors of a broker, for all producers or for one producer. */
 export function brokerQueries(p: Producers, broker: Identity[], producer: Identity[] | undefined, interval: string) {
-  const names = broker.flatMap((b) =>
+  const names = onSide(broker, 'server').flatMap((b) =>
     ofBroker(p.names, p.brokerLabels, [{ label: 'service', operator: '=', value: b.name }])
   );
   const callers = producer?.map((i) =>

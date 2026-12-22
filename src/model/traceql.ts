@@ -1,5 +1,6 @@
 import { Service } from '../types';
 import { Exception, VARIABLE_TEXT } from './exceptions';
+import { onSide } from './promql';
 
 const quote = (value: string) => JSON.stringify(value);
 
@@ -69,12 +70,18 @@ function address(name: string): string[] {
 }
 
 const peer = (target: Service, peerAttributes: string[]) => {
-  const names = [...new Set(target.identities.map((i) => i.name))];
+  const names = [...new Set(onSide(target.identities, 'server').map((i) => i.name))];
   const system = target.kind === 'broker' ? ['messaging.system'] : [];
   const list = [...new Set([...peerAttributes, ...system])].flatMap((a) => names.map((n) => `span.${a} = ${quote(n)}`));
   const addresses = target.kind === 'database' ? names.flatMap(address) : [];
   return list.length || addresses.length ? `(${[...list, ...addresses].join(' || ')})` : '';
 };
+
+/** A message broker or a database can also send spans, for example from eBPF. The metrics then contain its labels. */
+const sendsSpans = (s: Service) =>
+  s.kind === 'service' || s.identities.some((i) => Object.values(i.labels).some(Boolean));
+/** The consumers of a broker start a trace of their own when the producer did not send its trace ID. */
+const hasLooseCallees = (s: Service) => s.identities.some((i) => i.side === 'client');
 
 /** The TraceQL query for the calls from one service to another service. */
 export function relationQuery(
@@ -87,8 +94,9 @@ export function relationQuery(
   proxy = false
 ): string {
   const error = errors ? ERROR : duration(slower);
-  if (source.kind === 'client') {
-    return spans([...own(target, attributes), CALLEE, ROOT, error]);
+  const root = spans([...own(target, attributes), CALLEE, ROOT, error]);
+  if (!sendsSpans(source)) {
+    return root;
   }
   if (target.kind !== 'service') {
     return spans([...own(source, attributes), CALLER, peer(target, peerAttributes), error]);
@@ -96,7 +104,8 @@ export function relationQuery(
   const relation = (caller: string, callee: string) =>
     `${spans([...own(source, attributes), proxy ? PROXY : CALLER, caller])} &> ${spans([...own(target, attributes), CALLEE, callee])}`;
   // The caller and the callee can report an error independently, for example for a timeout.
-  return errors ? `(${relation(ERROR, '')}) || (${relation('', ERROR)})` : relation('', duration(slower));
+  const calls = errors ? `(${relation(ERROR, '')}) || (${relation('', ERROR)})` : relation('', duration(slower));
+  return hasLooseCallees(source) ? `(${calls}) || ${root}` : calls;
 }
 
 /**
@@ -190,11 +199,13 @@ export function slowRelation(
   attributes: Attributes,
   proxy = false
 ): string {
-  if (source.kind === 'client' || target.kind !== 'service') {
+  if (!sendsSpans(source) || target.kind !== 'service') {
     return relationQuery(source, target, false, peerAttributes, attributes, seconds) + OPERATION;
   }
   // This operator returns only the spans of the callee.
-  return `${spans([...own(source, attributes), proxy ? PROXY : CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}${OPERATION}`;
+  const calls = `${spans([...own(source, attributes), proxy ? PROXY : CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}`;
+  const root = spans([...own(target, attributes), CALLEE, ROOT, duration(seconds)]);
+  return (hasLooseCallees(source) ? `((${calls}) || ${root})` : calls) + OPERATION;
 }
 
 // Not every SDK records an exception. A span can have only a status message, for example for a timeout.
@@ -223,17 +234,19 @@ export function relationExceptions(
   proxy = false
 ): string {
   if (target.kind !== 'service') {
-    return source.kind === 'service'
+    return sendsSpans(source)
       ? spans([...own(source, attributes), CALLER, peer(target, peerAttributes), FAILURE]) + FIELDS
       : '';
   }
   const callee = own(target, attributes);
-  if (source.kind !== 'service') {
-    const root = spans([...callee, CALLEE, ROOT]);
-    return `(${spans([...callee, CALLEE, ROOT, FAILURE])} || (${root} >> ${spans([...callee, FAILURE])}))${FIELDS}`;
+  const root = spans([...callee, CALLEE, ROOT]);
+  const roots = `${spans([...callee, CALLEE, ROOT, FAILURE])} || (${root} >> ${spans([...callee, FAILURE])})`;
+  if (!sendsSpans(source)) {
+    return `(${roots})${FIELDS}`;
   }
   const caller = spans([...own(source, attributes), proxy ? PROXY : CALLER]);
-  return `((${caller} > ${spans([...callee, CALLEE, FAILURE])}) || (${caller} > ${spans([...callee, CALLEE])} >> ${spans([...callee, FAILURE])}))${FIELDS}`;
+  const calls = `(${caller} > ${spans([...callee, CALLEE, FAILURE])}) || (${caller} > ${spans([...callee, CALLEE])} >> ${spans([...callee, FAILURE])})`;
+  return `(${hasLooseCallees(source) ? `${calls} || ${roots}` : calls})${FIELDS}`;
 }
 
 /**

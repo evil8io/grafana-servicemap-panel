@@ -41,14 +41,21 @@ export function parseMatchers(text: string): Filter[] {
   });
 }
 
+/** The names of a service on one side of its relations. A name of the other side could match another service. */
+export function onSide(identities: Identity[], side: Side): Identity[] {
+  const own = identities.filter((i) => !i.side || i.side === side);
+  return own.length ? own : identities;
+}
+
 export function identitySelectors(names: Names, side: Side, identities: Identity[]): string[] {
-  return identities.map((i) =>
+  const other = side === 'client' ? 'server' : 'client';
+  return onSide(identities, side).map((i) =>
     [
       `${side}=${quote(i.name)}`,
       ...Object.entries(i.labels).map(([l, v]) => `${sideLabel(names, l, side)}=${quote(v)}`),
-      // The metrics do not contain the namespace of a host with a short name.
-      ...(side === 'server' && i.callerNamespace
-        ? [`${sideLabel(names, NAMESPACE, 'client')}=${quote(i.callerNamespace)}`]
+      // The metrics do not contain the group of a host with a short name.
+      ...(i.side === side
+        ? Object.entries(i.other ?? {}).map(([l, v]) => `${sideLabel(names, l, other)}=${quote(v)}`)
         : []),
     ].join(', ')
   );

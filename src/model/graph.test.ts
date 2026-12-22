@@ -16,6 +16,8 @@ import {
 } from './graph';
 import { candidates, hostsOfJobs, hostsOfServices } from './hosts';
 import { askAboutMap, askAboutService } from './explain';
+import { namesOf } from './names';
+import { identitySelectors } from './promql';
 import {
   contextOf,
   focusOn,
@@ -67,7 +69,7 @@ describe('buildServiceGraph', () => {
     );
     const found = [...graph.services.values()].filter((s) => s.name === 'postgres');
     const titles = (s: (typeof found)[0]) => s.path.map((id) => graph.groups.get(id)!.title);
-    expect(found.map((s) => [titles(s), s.kind, s.rate, s.identities[0].callerNamespace])).toEqual([
+    expect(found.map((s) => [titles(s), s.kind, s.rate, s.identities[0].other?.service_namespace])).toEqual([
       [['eu', 'shop'], 'database', 1, 'shop'],
       [['Databases'], 'database', 2, undefined],
     ]);
@@ -219,6 +221,86 @@ describe('buildServiceGraph', () => {
     expect(found.map((s) => [s.kind, s.rate, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
       ['broker', 8, 'eu', 'shop'],
     ]);
+  });
+
+  it('shows a broker one time when its consumers name it without a namespace', () => {
+    const virtual = { connection_type: 'virtual_node' };
+    const total = [
+      row('nats', 'shop/worker', 3, virtual),
+      row('shop/cart', 'nats', 5, { connection_type: 'messaging_system' }),
+      row('user', 'shop/nats', 1, virtual),
+      row('nats', 'blog/worker', 2, virtual),
+    ];
+    expect(candidates(total).services).toEqual([
+      { name: 'nats', namespace: 'blog' },
+      { name: 'nats', namespace: 'shop' },
+    ]);
+    const hosts = [hostsOfJobs([{ job: 'shop/nats' }], [])];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
+    const found = [...graph.services.values()].filter((s) => s.name === 'nats');
+    expect(found.map((s) => [s.kind, s.rate, s.out, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
+      ['broker', 6, 3, 'eu', 'shop'],
+      ['broker', null, 2, 'Message brokers'],
+    ]);
+    // The labels of the cluster come first, because they limit the queries.
+    const other = { cluster: 'eu', service_namespace: 'shop' };
+    expect(found[0].identities.map((i) => [i.labels.cluster, i.side, i.other])).toEqual([
+      ['eu', undefined, undefined],
+      ['', 'client', other],
+      ['', 'server', other],
+    ]);
+    const names = namesOf([]);
+    expect(identitySelectors(names, 'client', found[0].identities)[1]).toContain(
+      'server_service_namespace="shop", server_cluster="eu"'
+    );
+    expect(identitySelectors(names, 'server', found[0].identities)).toHaveLength(2);
+  });
+
+  it('does not turn the address of a service into a call to itself', () => {
+    const virtual = { connection_type: 'virtual_node' };
+    const total = [row('cart.shop.svc.cluster.local', 'shop/cart', 4, virtual), row('web', 'shop/web', 9, virtual)];
+    const hosts = [hostsOfJobs([{ job: 'shop/web' }, { job: 'shop/cart' }], [])];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
+    expect(graph.calls.some((c) => c.source === c.target)).toBe(false);
+    expect([...graph.services.values()].filter((s) => s.kind === 'client').map((s) => [s.name, s.out])).toEqual([
+      ['cart.shop.svc.cluster.local', 4],
+      ['web', 9],
+    ]);
+  });
+
+  it('uses the latency of all calls for a host that also calls a service', () => {
+    const virtual = { connection_type: 'virtual_node' };
+    const total = [
+      row('shop/web', 'billing', 100, virtual),
+      row('shop/cron', 'billing', 0.01, virtual),
+      row('billing', 'shop/cart', 1, virtual),
+    ];
+    const clientP95 = [row('shop/web', 'billing', 0.05, virtual), row('shop/cron', 'billing', 5, virtual)];
+    const calleeP95 = [{ server: 'billing', value: 0.06 }];
+    const hosts = [hostsOfServices([{ namespace: 'shop', service: 'billing', cluster_ip: '10.0.0.9' }], [])];
+    const graph = buildServiceGraph(tables(total, { clientP95, calleeP95 }), ['cluster', 'service_namespace'], hosts);
+    expect(named(graph, 'billing')).toMatchObject({ kind: 'host', p95: 0.06, out: 1 });
+  });
+
+  it('shows an unnamed database for each namespace', () => {
+    const database = { connection_type: 'database' };
+    const graph = build([
+      row('shop/cart', 'postgresql', 1, database),
+      row('shop/jobs', 'postgresql', 2, database),
+      row('blog/api', 'postgresql', 4, database),
+      row('shop/cart', 'orders', 8, database),
+      row('shop/cart', 'mssql', 16, { ...database, client_cluster: 'us' }),
+    ]);
+    const databases = [...graph.services.values()].filter((s) => s.kind === 'database');
+    expect(databases.map((s) => [s.name, s.rate, s.path.map((id) => graph.groups.get(id)!.title).join('/')])).toEqual([
+      ['postgresql', 3, 'eu/shop'],
+      ['postgresql', 4, 'eu/blog'],
+      ['orders', 8, 'Databases'],
+      ['mssql', 16, 'us/shop'],
+    ]);
+    expect(identitySelectors(namesOf([]), 'server', databases[0].identities)[0]).toContain(
+      'client_service_namespace="shop", client_cluster="eu"'
+    );
   });
 
   it('puts a database in Kubernetes in the cluster of its caller', () => {
