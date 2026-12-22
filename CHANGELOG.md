@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.8.0...v0.9.0) (2026-12-22)
+
+
+### Features
+
+* show web pages and mobile apps as clients outside of the groups ([#61](https://github.com/evil8io/grafana-servicemap-panel/issues/61)) ([aed97bc](https://github.com/evil8io/grafana-servicemap-panel/commit/aed97bc6c4455dec4e5eb73e9141d7487e262492))
+
+
+### Bug Fixes
+
+* use the spans of the callers for databases and failed calls, and show a Kafka broker one time ([#60](https://github.com/evil8io/grafana-servicemap-panel/issues/60)) ([6032904](https://github.com/evil8io/grafana-servicemap-panel/commit/6032904f1a130903545f5c633eff086565303d3b))
+
 ## [0.8.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.4...v0.8.0) (2026-12-22)
 
 
