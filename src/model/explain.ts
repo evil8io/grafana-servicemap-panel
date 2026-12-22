@@ -1,6 +1,8 @@
 import { Call, FiringAlert, Marks, Origin, ProblemKind, Service, ServiceGraph, Stats } from '../types';
+import { Difference } from './compare';
 import { ServiceEvent } from './events';
 import { Exception } from './exceptions';
+import { ContainerUse } from './pods';
 import { SlowOperation } from './slow';
 import { errorShare, Limits, severity } from './graph';
 
@@ -25,8 +27,11 @@ export interface Facts {
   origin?: ProblemKind;
   alerts?: FiringAlert[];
   slowOperations?: SlowOperation[];
+  /** What the slow calls have in common. */
+  differences?: Difference[];
   timeShares?: Array<{ name: string; share: number; perCall: number }>;
   findings?: string[];
+  pods?: ContainerUse[];
 }
 
 const MAX_RELATIONS = 20;
@@ -83,6 +88,19 @@ const EVENT_METRICS = {
     'kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} is 1 after an out-of-memory restart.',
 };
 
+const container = (x: ContainerUse) => {
+  const percent = (share?: number) => (share === undefined ? undefined : round(100 * share));
+  return {
+    container: x.container,
+    memoryBytes: round(x.memory),
+    memoryPercentOfTheLimit: x.noMemoryLimit ? 'no limit' : percent(x.memoryShare),
+    cpuCores: round(x.cpu ?? null),
+    cpuPercentOfTheRequest: x.noCpuRequest ? 'no request' : percent(x.cpuShare),
+    percentOfTheCpuPeriodsThrottledByTheCpuLimit: percent(x.throttled),
+    percentOfTheTimeWaitingForCpu: percent(x.waiting),
+  };
+};
+
 const details = (f: Facts) => ({
   timeRange: { from: iso(f.from), to: iso(f.to) },
   ...(f.recent
@@ -108,6 +126,7 @@ const details = (f: Facts) => ({
     ? { labels: Object.fromEntries(f.labels.filter((l) => l.values.length <= 3).map((l) => [l.name, l.values])) }
     : {}),
   ...(f.findings?.length ? { findingsOfThePanel: f.findings } : {}),
+  ...(f.pods?.length ? { highestUseOfAllPodsInTheLast5Minutes: f.pods.map(container) } : {}),
   ...(f.slowOperations?.length
     ? {
         slowestOperationsInTheLatest100Traces: f.slowOperations.slice(0, 5).map((x) => ({
@@ -118,6 +137,17 @@ const details = (f: Facts) => ({
           medianSeconds: round(x.median),
           maxSeconds: round(x.max),
           slowestTraceId: x.traceId,
+        })),
+      }
+    : {}),
+  ...(f.differences?.length
+    ? {
+        attributesThatAreMoreFrequentInTheSlowCalls: f.differences.map((x) => ({
+          attribute: x.attribute,
+          ...(x.value ? { value: x.value.slice(0, MAX_STACK) } : {}),
+          [x.atLeast ? 'percentOfTheSlowCallsAtLeast' : 'percentOfTheSlowCalls']: round(100 * x.slow),
+          [x.atMost ? 'percentOfTheOtherCallsAtMost' : 'percentOfTheOtherCalls']: round(100 * x.other),
+          ...(x.same.length ? { attributesWithTheSameShares: x.same.map((y) => y.attribute) } : {}),
         })),
       }
     : {}),

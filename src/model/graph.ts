@@ -5,6 +5,7 @@ import {
   EdgeData,
   Group,
   GroupState,
+  Identity,
   Kind,
   Marks,
   Origin,
@@ -82,8 +83,21 @@ export const levelOf = (s: Changed, limits: Limits) =>
   s.stopped ? 3 : Math.max(errorLevel(s, limits), slowLevel(s, limits));
 export const hasProblem = (s: Changed, limits: Limits) => severity(s, limits) > 1 || levelOf(s, limits) > 1;
 
-/** The map puts the known hosts in their namespace. */
-export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: KnownHosts[] = []): ServiceGraph {
+/** True when the first labels are equal to the second labels, but some of them are absent. */
+export const isPartOf = (part: Record<string, string>, all: Record<string, string>) =>
+  Object.entries(part).some(([l, value]) => !value && all[l]) &&
+  Object.entries(part).every(([l, value]) => !value || value === all[l]);
+
+/**
+ * The map puts the known hosts in their namespace. The reference contains the calls of the complete time range. With its
+ * own calls, a short period could add the calls without a namespace to another service than the complete time range.
+ */
+export function buildServiceGraph(
+  tables: Tables,
+  groupBy: string[],
+  hosts: KnownHosts[] = [],
+  reference: Row[] = tables.total
+): ServiceGraph {
   const services = new Map<string, Service>();
   const groups = new Map<string, Group>();
 
@@ -123,6 +137,25 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     }
   });
 
+  const labelsOfSide = (row: Row, side: 'client' | 'server') =>
+    Object.fromEntries(['service_namespace', ...groupBy].map((l) => [l, text(row[`${side}_${l}`])]));
+  // Spans can be without a namespace for a short time, for example after the start of a pod or a collector.
+  const complete = new Map<string, Map<string, Record<string, string>>>();
+  reference.forEach((row) =>
+    (['client', 'server'] as const).forEach((side) => {
+      const labels = labelsOfSide(row, side);
+      if (labels.service_namespace) {
+        const name = text(row[side]);
+        complete.set(name, (complete.get(name) ?? new Map()).set(JSON.stringify(labels), labels));
+      }
+    })
+  );
+  const completeLabels = (row: Row, side: 'client' | 'server') => {
+    const own = labelsOfSide(row, side);
+    const found = [...(complete.get(text(row[side]))?.values() ?? [])].filter((all) => isPartOf(own, all));
+    return !own.service_namespace && found.length === 1 ? found[0] : undefined;
+  };
+
   const describe = (row: Row, side: 'client' | 'server') => {
     const raw = text(row[side]);
     const labels = groupBy.map((label) => ({ label, value: text(row[`${side}_${label}`]) }));
@@ -133,7 +166,14 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     };
     const known = { name: raw, namespace, labels, identity, kind: 'service' as Kind };
     if (hasLabels(row, side) || instrumented.has(raw)) {
-      return known;
+      const all = completeLabels(row, side);
+      return all
+        ? {
+            ...known,
+            namespace: all.service_namespace,
+            labels: groupBy.map((label) => ({ label, value: all[label] })),
+          }
+        : known;
     }
     if (side === 'client' && raw === UNKNOWN_CALLER) {
       return { ...known, kind: 'client' as Kind };
@@ -221,9 +261,10 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     }
     const identity = JSON.stringify(d.identity);
     if (!service.identities.some((i) => JSON.stringify(i) === identity)) {
+      const known = (i: Identity) => Object.values(i.labels).filter(Boolean).length;
       // The labels of the first identity limit the queries to one cluster.
-      const first = Object.values(d.identity.labels).some(Boolean);
-      service.identities.splice(first ? 0 : service.identities.length, 0, d.identity);
+      service.identities.push(d.identity);
+      service.identities.sort((a, b) => known(b) - known(a));
     }
     return service;
   };
@@ -296,8 +337,15 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     calls.get(keyOf(s.id, t.id))!.failed += value;
     t.failed += value;
   });
+  // Two latencies cannot be added. The calls with all labels are most of the calls of a service, so their value counts.
+  const completeFirst = (table: Row[]) => {
+    const missing = (row: Row) =>
+      (['client', 'server'] as const).flatMap((side) => Object.values(labelsOfSide(row, side))).filter((v) => !v)
+        .length;
+    return [...table].sort((a, b) => missing(a) - missing(b));
+  };
   const addLatency = (stats: Stats | undefined, value: Row['value']) => {
-    if (!stats || stats.p95 !== null || typeof value !== 'number') {
+    if (!stats || stats.p95 !== null || stats.long || typeof value !== 'number') {
       return;
     }
     if (Number.isFinite(value)) {
@@ -310,13 +358,13 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
   // The side without spans does not have a duration, so its histogram contains only zeros.
   const isVirtual = (x: Service) => x.kind !== 'service';
   const callLatency = (table: Row[], virtual: boolean) =>
-    table.forEach((row) => {
+    completeFirst(table).forEach((row) => {
       const sides = existing(row);
       if (sides && isVirtual(sides[1]) === virtual) {
         addLatency(calls.get(keyOf(sides[0].id, sides[1].id)), row.value);
       }
     });
-  tables.clientP95.forEach((row) => {
+  completeFirst(tables.clientP95).forEach((row) => {
     const sides = existing(row);
     const call = sides && calls.get(keyOf(sides[0].id, sides[1].id));
     if (call && call.callerP95 === null && typeof row.value === 'number' && Number.isFinite(row.value)) {
@@ -326,7 +374,7 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
   callLatency(tables.serverP95, false);
   callLatency(tables.clientP95, true);
   const targets = new Map(tables.total.map((row) => [serverKey(row, groupBy), serviceOf(row, 'server')]));
-  tables.serviceP95.forEach((row) => {
+  completeFirst(tables.serviceP95).forEach((row) => {
     const target = targets.get(serverKey(row, groupBy));
     addLatency(target && !isVirtual(target) ? target : undefined, row.value);
   });

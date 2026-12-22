@@ -31,6 +31,7 @@ import {
   useAttributes,
   useApp,
   useCauses,
+  useDifferences,
   useEvents,
   useExceptions,
   useGraphs,
@@ -40,7 +41,9 @@ import {
   useSlow,
   useTimeShares,
 } from '../data/useDetails';
+import { usePods } from '../data/usePods';
 import { averageSeconds, Metadata, rangeSeconds } from '../data/useServiceMap';
+import { withoutTexts } from '../model/compare';
 import { TraceInfo } from '../model/exceptions';
 import { findings } from '../model/findings';
 import { Logos } from '../model/logos';
@@ -53,6 +56,8 @@ import { relationSelectors } from '../model/promql';
 import {
   Attributes,
   causeQuery,
+  compareCalls,
+  compareRelation,
   exceptionQuery,
   relationExceptions,
   relationQuery,
@@ -70,7 +75,9 @@ import { ExplainButton } from './ExplainButton';
 import { latencyText, rateText, shareText, slowerText, timeText } from './format';
 import { Graph } from './Graph';
 import { Logo } from './Logo';
+import { Pods } from './Pods';
 import { SlowOperations, TimeShares } from './SlowCalls';
+import { SlowComparison } from './SlowComparison';
 import { TraceLogs } from './TraceLogs';
 import { TraceResult, TraceSearch, TraceSection, useKept, useTraceSearch } from './TraceSearch';
 import { eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
@@ -337,7 +344,7 @@ function ServiceTraceLinks({
           traces.uid,
           service,
           attributes,
-          errors,
+          errors ? 'errors' : 'rate',
           range.from.valueOf(),
           range.to.valueOf()
         )
@@ -659,6 +666,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const causes = useCauses(c.source, c.range, c.metadata, service);
   const { value: info } = useInfo(c.source, c.range, c.metadata, service);
   const { value: events } = useEvents(c.source, c.range, service, info);
+  const { value: pods } = usePods(c.source, c.range, service, info);
   const { matchers } = serviceSelectors(c.metadata.names, service);
   const isSlow = slowLevel(service, c.limits) > 1;
   const errorSearch = useTraceSearch(c.range, c.ready, hasErrors(service, c.limits));
@@ -678,6 +686,11 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
     c.traces,
     slowSearch,
     limit === undefined || !slowSearch.on ? undefined : slowCalls(service, limit, peers, c.attributes)
+  );
+  const compared = useDifferences(
+    c.traces,
+    slowSearch,
+    limit === undefined || !slowSearch.on ? undefined : compareCalls(service, limit, peers, c.attributes)
   );
   const slowUrl =
     c.traces && limit !== undefined && service.kind !== 'client'
@@ -702,6 +715,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       p50: toSeries(graphs.value?.p50 ?? [])[0],
       errors: toSeries(graphs.value?.errors ?? [])[0],
       events,
+      pods,
     },
     { clock: (time) => dateTimeFormat(time, { format: 'HH:mm', timeZone: c.timeZone }), seconds: timeText }
   );
@@ -735,7 +749,9 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
           limit={limit}
           traceUrl={(trace) => tracesUrl(c.traces!, c.range, trace.id, trace.span)}
           allUrl={slowUrl}
-        />
+        >
+          <SlowComparison {...c} found={compared} period={slowSearch.period} service={service} />
+        </SlowOperations>
       )}
     </>
   );
@@ -797,8 +813,10 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
                   errors: causes.value,
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
                   slowOperations: withoutQueries(slow.value, c.options.assistant),
+                  differences: withoutTexts(compared.value?.rows, c.options.assistant),
                   timeShares: shares,
                   findings: found,
+                  pods,
                   events,
                   origin: marks?.origin?.kind,
                   alerts: marks?.alerts,
@@ -850,6 +868,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       {slowFirst && latencyDetails}
       {errorDetails}
       {!slowFirst && latencyDetails}
+      <Pods containers={pods ?? []} />
       <Graphs {...c} found={graphs} events={events} withoutLatency={!!spanSource} before={service.change?.earlier} />
       {events && events.length > 0 && (
         <Section title="Events">
@@ -989,6 +1008,13 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
     slowSearch,
     limit === undefined || !slowSearch.on ? undefined : slowRelation(source, target, limit, peers, c.attributes, proxy)
   );
+  const compared = useDifferences(
+    c.traces,
+    slowSearch,
+    limit === undefined || !slowSearch.on
+      ? undefined
+      : compareRelation(source, target, limit, peers, c.attributes, proxy)
+  );
   const slowUrl =
     c.traces && limit !== undefined
       ? tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes, limit, proxy))
@@ -1031,6 +1057,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
                   ),
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
                   slowOperations: withoutQueries(slow.value, c.options.assistant),
+                  differences: withoutTexts(compared.value?.rows, c.options.assistant),
                 })
               }
             />
@@ -1082,7 +1109,9 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
             limit={limit}
             traceUrl={(trace) => tracesUrl(c.traces!, c.range, trace.id, trace.span)}
             allUrl={slowUrl}
-          />
+          >
+            <SlowComparison {...c} found={compared} period={slowSearch.period} />
+          </SlowOperations>
         </>
       )}
       {proxy ? (

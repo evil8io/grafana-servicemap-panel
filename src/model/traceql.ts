@@ -1,4 +1,5 @@
 import { Service } from '../types';
+import { COMPARED_VALUES } from './compare';
 import { Exception, VARIABLE_TEXT } from './exceptions';
 import { onSide } from './promql';
 
@@ -144,14 +145,22 @@ export function callsToHosts(services: Service[], peerAttributes: string[]): str
   return hosts.length ? [spans([CALLER, `(${hosts.join(' || ')})`])] : [];
 }
 
+/** Tempo returns an error for a query with more attributes in "by". */
+const MAX_GROUP_BY = 5;
+
 /**
  * The hosts without spans in the traces that the search finds. It reads all traces, because the latest traces do not
  * contain a rare host.
  */
-export function hostsInTraces(search: string, peerAttributes: string[]): string {
+export function hostsInTraces(search: string, peerAttributes: string[]): string[] {
   const names = peerAttributes.map((a) => `span.${a}`);
-  const named = names.map((a) => `${a} != nil`).join(' || ');
-  return `${search} && { (kind = client || kind = producer) && (${named}) } | rate() by (${names.join(', ')})`;
+  const parts = Array.from({ length: Math.ceil(names.length / MAX_GROUP_BY) }, (_, i) =>
+    names.slice(i * MAX_GROUP_BY, (i + 1) * MAX_GROUP_BY)
+  );
+  return parts.map((part) => {
+    const named = part.map((a) => `${a} != nil`).join(' || ');
+    return `${search} && { (kind = client || kind = producer) && (${named}) } | rate() by (${part.join(', ')})`;
+  });
 }
 
 export function serviceQuery(
@@ -187,25 +196,37 @@ export function proxyQueries(s: Service, labels: string[], attributes: Attribute
 const OPERATION =
   ' | select(name, status, span.db.query.summary, span.db.query.text, span.db.statement, span.http.request.method, span.http.route)';
 
+/** Compares the attributes of the calls that take longer than the limit with the attributes of the other calls. */
+const compare = (seconds: number) => ` | compare({ ${duration(seconds)} }, ${COMPARED_VALUES})`;
+
 /** The calls to a service that take longer than the limit, with the facts about the operation. */
 export const slowCalls = (s: Service, seconds: number, peerAttributes: string[], attributes: Attributes) =>
   s.kind === 'client' ? '' : serviceQuery(s, false, peerAttributes, attributes, seconds) + OPERATION;
+export const compareCalls = (s: Service, seconds: number, peerAttributes: string[], attributes: Attributes) =>
+  s.kind === 'client' ? '' : serviceQuery(s, false, peerAttributes, attributes) + compare(seconds);
 
-export function slowRelation(
+type Rest = [peerAttributes: string[], attributes: Attributes, proxy?: boolean];
+export const slowRelation = (source: Service, target: Service, seconds: number, ...more: Rest) =>
+  calleeSpans(source, target, seconds, ...more) + OPERATION;
+export const compareRelation = (source: Service, target: Service, seconds: number, ...more: Rest) =>
+  calleeSpans(source, target, undefined, ...more) + compare(seconds);
+
+/** The calls of a relation as one span for each call. A callee without spans has the span of the caller. */
+function calleeSpans(
   source: Service,
   target: Service,
-  seconds: number,
+  seconds: number | undefined,
   peerAttributes: string[],
   attributes: Attributes,
   proxy = false
 ): string {
   if (!sendsSpans(source) || target.kind !== 'service') {
-    return relationQuery(source, target, false, peerAttributes, attributes, seconds) + OPERATION;
+    return relationQuery(source, target, false, peerAttributes, attributes, seconds);
   }
   // This operator returns only the spans of the callee.
   const calls = `${spans([...own(source, attributes), proxy ? PROXY : CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}`;
   const root = spans([...own(target, attributes), CALLEE, ROOT, duration(seconds)]);
-  return (hasLooseCallees(source) ? `((${calls}) || ${root})` : calls) + OPERATION;
+  return hasLooseCallees(source) ? `((${calls}) || ${root})` : calls;
 }
 
 // Not every SDK records an exception. A span can have only a status message, for example for a timeout.

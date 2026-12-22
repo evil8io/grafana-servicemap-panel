@@ -70,12 +70,41 @@ For a slow service, the side panel shows:
 - since when it is slow, if most calls are slow or only some, and if more load can be the cause
 - "Where the time goes": how long the service waits for each service it calls, and how much time it needs itself. If it calls several services at the same time, the total can be more than 100 %
 - "Slowest operations": the slow calls in the latest 100 traces, with their query or route, and how many of them failed
+- "What the slow calls have in common": the attributes that are more frequent in the slow calls than in the others, for example one pod, route, version, or customer
 
 "Errors" and "Slowest operations" are open for a service with that problem, and closed for a healthy service. Open one to start its search. Callers without spans do not have these sections. The search reads the last 15 minutes, and a button extends it to the complete time range.
+
+The comparison under "Slowest operations" reads all calls of the same period, not only the latest traces. This needs TraceQL metrics in Tempo. Without them, the comparison is not there.
+
+- It shows at most five attributes. For example, `http.route = /api/tape` with 20 % of the slow calls and 0 % of the others means that this route is a part of the problem, but not all of it.
+- An attribute counts only if the difference is at least 10 percentage points and chance does not explain it. A value that is also frequent in the other calls needs a larger difference: with 50 % of the others, it needs at least 75 % of the slow calls.
+- "At least" and "at most" mean that Tempo did not count all calls. This occurs for an attribute with more than 50 values. The list then shows a value only if its difference is certain.
+- Several attributes can describe the same calls, for example a pod and its node. The list then shows one of them, and its tooltip shows the others.
+- Technical IDs, ports, and sizes are not in the list. The attributes that the panel uses to find the calls are not there either.
+- It needs at least 30 slow calls and 30 other calls. With fewer calls, chance often makes one value look important. For a service with few requests, search the complete time range.
+
+For a service with traces, "Compare in Traces Drilldown" opens the same kind of comparison for all attributes. Traces Drilldown selects the slow calls itself, so its values can differ.
 
 Databases, message brokers, and external systems usually do not send traces. Their values come from the services that call them. If such a system is slow, the side panel compares its callers: if all of them see the problem, the system itself is the likely cause. If only one does, look at that caller and the network between them. The panel also links to the logs of the callers.
 
 For a message broker, the map shows the messages that the producers send, without a latency. The consumers have their own line from the producer.
+
+## Pods
+
+The section "Pods" in the side panel shows if a service is slow or restarts because of the limits of its pods. It has one entry for each container name. Each value is from the pod with the highest value in the last 5 minutes:
+
+| Value                      | Meaning                                                                                       |
+| -------------------------- | --------------------------------------------------------------------------------------------- |
+| Memory                     | Share of the memory limit. A container that goes above its limit restarts                     |
+| CPU                        | Share of the CPU request. It can be more than 100 %, because a request is not a limit         |
+| Throttled by the CPU limit | Share of the CPU periods in which the container had to wait, because it reached its CPU limit |
+| Waits for CPU              | Share of the time in which a process of the container waited for a CPU                        |
+
+Without a limit or a request, you see the used amount. Only containers with a CPU limit show if they are throttled. "Waits for CPU" does not have a warning, because there is no official limit for it.
+
+The section is closed for a healthy service, with the highest memory next to the title. It opens, and the list of findings above it gets a line, if a container uses at least 90 % of its memory limit, or if more than 25 % of its CPU periods are throttled. The 25 % is the default of the alert `CPUThrottlingHigh` in kubernetes-mixin. The color of the service on the map does not change.
+
+Databases, hosts, and callers without spans do not have this section, because the panel does not know their pods. For a service with more than 200 pods in one namespace, the panel reads 200 of them, and the running pods come first.
 
 ## Proxies without client spans
 

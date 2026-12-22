@@ -1,6 +1,7 @@
 import { DataFrame, FieldType, TimeRange } from '@grafana/data';
 import { getBackendSrv, getDataSourceSrv, toDataQueryResponse } from '@grafana/runtime';
 import { lastValueFrom } from 'rxjs';
+import { TraceSeries } from '../model/compare';
 import { Row } from '../model/graph';
 import { TraceSearch } from '../model/exceptions';
 import { inPath, normal } from '../model/names';
@@ -127,8 +128,8 @@ export function searchTraces(
   );
 }
 
-/** The value of each series of a TraceQL metrics query, with the normal form of the attribute names. */
-export async function traceRates(source: Source, range: TimeRange, q: string): Promise<Row[]> {
+/** The series of a TraceQL metrics query, with one value for the complete time range. */
+export async function traceMetrics(source: Source, range: TimeRange, q: string): Promise<TraceSeries[]> {
   const params = new URLSearchParams({
     q: withoutSplitNames(q),
     start: String(Math.floor(range.from.valueOf() / 1000)),
@@ -137,20 +138,20 @@ export async function traceRates(source: Source, range: TimeRange, q: string): P
   const result = await cached(['rates', source.uid, q], range, () =>
     getJson(`/api/datasources/proxy/uid/${source.uid}/api/metrics/query?${params}`)
   );
-  return ((result?.series ?? []) as TraceSeries[]).map((s) => ({
+  return result?.series ?? [];
+}
+
+/** The value of each series of a TraceQL metrics query, with the normal form of the attribute names. */
+export async function traceRates(source: Source, range: TimeRange, q: string): Promise<Row[]> {
+  return (await traceMetrics(source, range, q)).map((s) => ({
     ...Object.fromEntries(
       (s.labels ?? []).map((l) => [
         normal(l.key.replace(/^resource\./, '').replaceAll('"', '')),
-        l.value?.stringValue ?? '',
+        String(l.value?.stringValue ?? ''),
       ])
     ),
     value: s.value ?? s.samples?.[0]?.value ?? 0,
   }));
-}
-interface TraceSeries {
-  labels?: Array<{ key: string; value?: { stringValue?: string } }>;
-  value?: number;
-  samples?: Array<{ value?: number }>;
 }
 
 export async function logLabelNames(source: Source, range: TimeRange): Promise<string[]> {

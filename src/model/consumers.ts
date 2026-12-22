@@ -1,6 +1,6 @@
 import type { Series } from '../data/api';
 import { Call, Service, ServiceGraph } from '../types';
-import { buildServiceGraph, NO_TABLES } from './graph';
+import { buildServiceGraph, isPartOf, NO_TABLES } from './graph';
 import { extend, NOTHING } from './requests';
 
 /** A relation from a producer to a consumer in the last day. The times are in milliseconds. */
@@ -13,6 +13,7 @@ interface Consumer {
   last: number;
 }
 
+const receiverOf = (x: Consumer) => x.graph.services.get(x.call.target)!.identities[0];
 function toConsumers(series: Series[], groupBy: string[]): Consumer[] {
   return series.flatMap(({ labels, times, values }) => {
     const points = times.map((time, i) => ({ time, value: values[i] ?? 0 })).filter((p) => p.value > 0);
@@ -45,7 +46,17 @@ export function withUsualMessages(
     consumers.some(
       (y) => isActive(y) && y.call.source === x.call.source && y.first > start && y.first >= x.last - 2 * step
     );
-  const stopped = consumers.filter((x) => !isActive(x) && graph.services.has(x.call.source) && !isReplaced(x));
+  // Spans can be without a namespace for a short time, for example after the start of a pod or a collector.
+  const isIncomplete = (x: Consumer) => {
+    const own = receiverOf(x);
+    return consumers.some((y) => {
+      const { name, labels } = receiverOf(y);
+      return y.call.source === x.call.source && name === own.name && isPartOf(own.labels, labels);
+    });
+  };
+  const stopped = consumers.filter(
+    (x) => !isActive(x) && graph.services.has(x.call.source) && !isReplaced(x) && !isIncomplete(x)
+  );
   if (!stopped.length) {
     return graph;
   }

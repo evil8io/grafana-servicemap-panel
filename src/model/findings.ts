@@ -1,6 +1,7 @@
 import type { Series } from '../data/api';
 import { Marks, Service, ServiceGraph, Stats } from '../types';
 import { ServiceEvent } from './events';
+import { ContainerUse, podFindings } from './pods';
 import { comparedCallers, errorLevel, errorShare, levelOf, Limits, severity, slowLevel } from './graph';
 
 /** A value that is above the limit in this share of the time counts as above the limit. */
@@ -35,6 +36,7 @@ export interface Evidence {
   p50?: Series;
   errors?: Series;
   events?: ServiceEvent[];
+  pods?: ContainerUse[];
 }
 
 const MINUTE = 60000;
@@ -140,6 +142,7 @@ export function findings(
       );
     }
   }
+  lines.push(...podFindings(evidence.pods ?? []));
   const loops = marks?.origin
     ? graph.calls
         .filter(

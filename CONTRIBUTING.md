@@ -15,7 +15,7 @@ npm run dev
 docker compose up
 ```
 
-The demo shop has problems on purpose: failing payments, a service that gets new versions, and containers that restart. `EXTRA_SERVICES=200 docker compose up` adds services to test a large map.
+The demo shop has problems on purpose: failing payments, a service that gets new versions, and containers that restart. Some spans are incomplete on purpose: a consumer starts its own trace, and a database client does not send an address. `EXTRA_SERVICES=200 docker compose up` adds services to test a large map.
 
 ## Check your change
 

@@ -25,6 +25,15 @@ test.describe('demo shop', () => {
     await expect(details).toContainText('Callees');
   });
 
+  test('keeps the keyboard focus on a group that opens and closes', async ({ page }) => {
+    const closed = page.getByRole('button', { name: /^Open checkout/ }).first();
+    await closed.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: /^Close checkout/ }).first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(closed).toBeFocused();
+  });
+
   test('keeps the lines after a refresh in the background', async ({ page }) => {
     const lines = page.locator('.react-flow__edge path');
     await expect(lines.first()).toBeAttached();
@@ -96,6 +105,32 @@ test.describe('demo shop', () => {
     await section.click();
     await expect(details).toContainText(/in the latest traces of/);
     await expect(details).not.toContainText('Searching');
+  });
+
+  test('shows a message broker one time, and an unnamed database for each namespace', async ({ page }) => {
+    test.setTimeout(150_000);
+    await page.getByRole('radio', { name: 'List' }).check({ force: true });
+    const groupsOf = (name: string) =>
+      page.locator('tbody tr').evaluateAll(
+        (rows, wanted) =>
+          (rows as HTMLTableRowElement[])
+            .filter((r) => r.cells[1].innerText.trim() === wanted)
+            .map((r) => r.cells[2].innerText)
+            .sort(),
+        name
+      );
+    await expect(async () => {
+      // The panel keeps the namespaces of the hosts for some minutes, also when the metrics did not exist yet.
+      await page.reload();
+      await expect(page.getByRole('button', { name: 'checkout-service' }).first()).toBeVisible();
+      expect(await groupsOf('nats')).toEqual(['prod-eu / platform', 'prod-us / platform']);
+      expect(await groupsOf('memcached')).toEqual([
+        'prod-eu / catalog',
+        'prod-eu / storefront',
+        'prod-us / catalog',
+        'prod-us / storefront',
+      ]);
+    }).toPass({ timeout: 120_000 });
   });
 
   test('offers to remove the filters of an empty map', async ({ page }) => {

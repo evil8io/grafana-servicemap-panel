@@ -22,6 +22,7 @@ export function SlowOperations({
   limit,
   traceUrl,
   allUrl,
+  children,
 }: {
   search: TraceSearch;
   found: Found<SlowOperation>;
@@ -31,6 +32,8 @@ export function SlowOperations({
   limit?: number;
   traceUrl: (trace: TraceInfo) => string;
   allUrl?: string;
+  /** The comparison of the slow calls with the others. */
+  children?: React.ReactNode;
 }) {
   const s = useStyles2(styles);
   const theme = useTheme2();
@@ -94,6 +97,7 @@ export function SlowOperations({
           </Button>
         )}
       </TraceResult>
+      {children}
     </TraceSection>
   );
 }

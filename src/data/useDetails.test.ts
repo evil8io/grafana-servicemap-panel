@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { dateTime, TimeRange } from '@grafana/data';
-import { useExceptions, useSameTraces } from './useDetails';
+import { useDifferences, useExceptions, useSameTraces } from './useDetails';
 
 const get = jest.fn();
 jest.mock('@grafana/runtime', () => ({
@@ -64,6 +64,48 @@ describe('useExceptions', () => {
     expect(waiting.result.current.impossible).toBeUndefined();
     expect(impossible.result.current).toEqual({ impossible: true });
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe('useDifferences', () => {
+  const search = (uid: string, traceql: string | undefined = '{ x } | compare({ duration > 1us }, 10)') =>
+    renderHook(({ to }) => useDifferences(tempo(uid), { range: period(to), id: 'now-15m' }, traceql), {
+      initialProps: { to: NOW },
+    });
+  const series = (type: string, key: string, value: string, count: number) => ({
+    labels: [
+      { key: '__meta_type', value: { stringValue: type } },
+      { key, value: { stringValue: value } },
+    ],
+    value: count,
+  });
+  const answer = [
+    series('selection_total', 'name', 'nil', 100),
+    series('baseline_total', 'name', 'nil', 1000),
+    series('selection', 'span.http.route', '/tape', 40),
+  ];
+
+  it('keeps the rows during a refresh', async () => {
+    get.mockResolvedValueOnce({ series: answer }).mockReturnValue(new Promise(() => {}));
+    const { result, rerender } = search('compare');
+    await flush();
+    expect(result.current.value?.rows).toMatchObject([{ attribute: 'span.http.route', slow: 0.4, other: 0 }]);
+    // The cache keeps a result for 5 minutes.
+    rerender({ to: NOW + 600000 });
+    await flush();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(result.current.value?.rows).toHaveLength(1);
+  });
+
+  it('has no rows without TraceQL metrics or without enough calls', async () => {
+    get.mockRejectedValueOnce(new Error('not found'));
+    const failed = search('compare without metrics');
+    await flush();
+    expect(failed.result.current.value).toBeUndefined();
+    get.mockResolvedValueOnce({});
+    const empty = search('compare without calls');
+    await flush();
+    expect(empty.result.current.value).toEqual({ rows: undefined });
   });
 });
 

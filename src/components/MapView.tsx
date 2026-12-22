@@ -18,6 +18,7 @@ import '@xyflow/react/dist/style.css';
 import { LayoutEngine, layoutKey, LOOSE } from '../layout';
 import { Limits, shownAs } from '../model/graph';
 import { Logos } from '../model/logos';
+import { labelTitles } from '../model/names';
 import { matches } from '../model/scope';
 import { Direction, EdgeData, Layout, Selection, ServiceGraph, VisibleGraph } from '../types';
 import { Card, CardProps, Line, LineProps, Plane, PlaneProps, PlaneTitle } from './Elements';
@@ -35,6 +36,8 @@ const HANDLES: Node['handles'] = [
   { type: 'target', position: Position.Left, x: 0, y: 0 },
   { type: 'source', position: Position.Right, x: 0, y: 0 },
 ];
+/** About half a second. */
+const MAX_FRAMES = 30;
 const nodeTypes = { card: Card, plane: Plane, title: PlaneTitle, loose: LooseTitle };
 const edgeTypes = { line: Line };
 // Below this zoom, also the large names of the cards are too small to read. The overview map shows the other cards.
@@ -253,13 +256,31 @@ export function MapView(props: Props) {
   }, [width, height, fit]);
 
   // The group button does not exist after a click. The keyboard focus moves to the title or the card of the same group.
+  const focusKey = useRef(fitKey);
   useEffect(() => {
-    if (anchor && placed && document.activeElement === document.body) {
-      container.current
-        ?.querySelector<HTMLElement>(`[data-group=${JSON.stringify(anchor)}]`)
-        ?.focus({ preventScroll: true });
+    if (!anchor || !placed || focusKey.current === fitKey) {
+      return;
     }
-  }, [anchor, placed]);
+    let frame = 0;
+    let tries = 0;
+    // React Flow replaces the old button some frames later, and it hides a new element until it knows the size.
+    const move = () => {
+      const lost = document.activeElement === document.body;
+      const target = container.current?.querySelector<HTMLElement>(`[data-group=${JSON.stringify(anchor)}]`);
+      if (lost) {
+        target?.focus({ preventScroll: true });
+      }
+      const active = document.activeElement;
+      const isDone = lost ? active === target : active !== target;
+      if (!isDone && ++tries < MAX_FRAMES) {
+        frame = requestAnimationFrame(move);
+      } else if (isDone || lost) {
+        focusKey.current = fitKey;
+      }
+    };
+    move();
+    return () => cancelAnimationFrame(frame);
+  }, [anchor, placed, fitKey]);
 
   const center = useCallback(
     (id: string, always: boolean) => {
@@ -352,6 +373,7 @@ export function MapView(props: Props) {
         focusable: false,
       };
     };
+    const titleOfLabel = labelTitles([...placed.graph.groups.values()].map((g) => g.label));
     const planes = [...placed.visible.open]
       .filter(([id]) => boxes.has(id))
       .flatMap(([id, count]): Node[] => {
@@ -364,7 +386,7 @@ export function MapView(props: Props) {
               ? placed.graph.groups.get(g.parent)?.title
               : undefined,
           logo: logos.get(id),
-          label: g.label,
+          label: g.label && titleOfLabel(g.label),
           size: count,
           nested: !!g.groups.length,
           // The first group with a box has the first shade.

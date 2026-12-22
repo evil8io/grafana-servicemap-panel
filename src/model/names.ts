@@ -4,6 +4,22 @@
  */
 export const normal = (name: string) => name.replace(/[^a-zA-Z0-9_]/g, '_');
 
+const titleOf = (name: string) => {
+  const words = normal(name)
+    .split('_')
+    .filter(Boolean)
+    .map((w) => (w === 'k8s' ? 'Kubernetes' : w));
+  const text = (words.length > 1 && words.at(-1) === 'name' ? words.slice(0, -1) : words).join(' ');
+  return text ? text[0].toUpperCase() + text.slice(1) : name;
+};
+
+/** A readable name for each label, for example "Kubernetes cluster". Two labels with the same readable name keep their name. */
+export function labelTitles(labels: string[]): (label: string) => string {
+  const count = new Map<string, number>();
+  new Set(labels.map(normal)).forEach((l) => count.set(titleOf(l), (count.get(titleOf(l)) ?? 0) + 1));
+  return (label) => ((count.get(titleOf(label)) ?? 0) > 1 ? label : titleOf(label));
+}
+
 /** PromQL needs quotes around a name with another character than a letter, a digit, or an underscore. */
 export const inPromql = (name: string) => (/^[a-zA-Z_]\w*$/.test(name) ? name : JSON.stringify(name));
 

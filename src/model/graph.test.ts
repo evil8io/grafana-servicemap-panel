@@ -282,6 +282,59 @@ describe('buildServiceGraph', () => {
     expect(named(graph, 'billing')).toMatchObject({ kind: 'host', p95: 0.06, out: 1 });
   });
 
+  it('adds the calls without a namespace to the service with all labels', () => {
+    const incomplete = { server_service_namespace: '' };
+    const total = [
+      row('shop/web', 'shop/cart', 1, incomplete),
+      row('shop/web', 'shop/cart', 5),
+      row('shop/web', 'shop/mail', 2, incomplete),
+      row('shop/web', 'shop/api', 3),
+      row('shop/web', 'blog/api', 4),
+      row('shop/web', 'shop/api', 1, incomplete),
+    ];
+    const p95 = [row('shop/web', 'shop/cart', 0, incomplete), row('shop/web', 'shop/cart', 0.2)];
+    const graph = build(total, { serviceP95: p95, serverP95: p95, clientP95: p95 });
+    const [call] = graph.calls;
+    expect([named(graph, 'cart').p95, call.p95, call.callerP95]).toEqual([0.2, 0.2, 0.2]);
+    const found = [...graph.services.values()].filter((s) => s.name !== 'web');
+    expect(found.map((s) => [s.name, s.namespace, s.rate])).toEqual([
+      ['cart', 'shop', 6],
+      ['mail', '', 2],
+      ['api', 'shop', 3],
+      ['api', 'blog', 4],
+      ['api', '', 1],
+    ]);
+    expect(found[0].identities.map((i) => i.labels.service_namespace)).toEqual(['shop', '']);
+  });
+
+  it('adds the calls without a namespace to the same service in each period', () => {
+    const loose = row('shop/web', 'shop/api', 5, { server_service_namespace: '' });
+    const average = [row('shop/web', 'shop/api', 10), row('shop/web', 'test/api', 1), loose];
+    const rates = (total: Row[]) =>
+      [...buildServiceGraph(tables(total), ['cluster', 'service_namespace'], [], average).services.values()]
+        .filter((s) => s.name === 'api')
+        .map((s) => [s.namespace, s.rate]);
+    expect(rates([average[0], loose])).toEqual([
+      ['shop', 10],
+      ['', 5],
+    ]);
+    const plain = { client_cluster: '', server_cluster: '', client_service_namespace: '' };
+    const graph = buildServiceGraph(tables([row('shop/web', 'shop/api', 2), { ...loose, ...plain }]), [
+      'service_namespace',
+    ]);
+    expect([...graph.services.values()].map((s) => [s.name, s.namespace, s.rate])).toEqual([
+      ['web', 'shop', null],
+      ['api', 'shop', 7],
+    ]);
+  });
+
+  it('keeps a service with only long calls when a part of its calls is without a namespace', () => {
+    const loose = { server_service_namespace: '' };
+    const total = [row('shop/web', 'shop/api', 5), row('shop/web', 'shop/api', 0.1, loose)];
+    const serviceP95 = [row('shop/web', 'shop/api', 0.01, loose), row('shop/web', 'shop/api', NaN)];
+    expect(named(build(total, { serviceP95 }), 'api')).toMatchObject({ p95: null, long: true });
+  });
+
   it('shows an unnamed database for each namespace', () => {
     const database = { connection_type: 'database' };
     const graph = build([
@@ -696,8 +749,27 @@ describe('scope', () => {
     expect(askAboutMap(shop, limits, [], { from: 0, to: 60000 }, problemOrigins(shop, limits)).data).toMatchObject({
       probableCausesWithTheMostProbableFirst: [{ name: 'a/db-proxy', problem: 'errors', errorPercent: 30 }],
     });
-    const { data } = askAboutService(shop, named(shop, 'api'), { from: 0, to: 60000 });
+    const node = { attribute: 'resource.k8s.node.name', value: 'node-1' };
+    const pod = {
+      attribute: 'resource.k8s.pod.name',
+      value: 'api-1',
+      slow: 0.8,
+      other: 0.25,
+      atLeast: false,
+      atMost: true,
+      same: [node],
+    };
+    const { data } = askAboutService(shop, named(shop, 'api'), { from: 0, to: 60000, differences: [pod] });
     expect(data).toMatchObject({
+      attributesThatAreMoreFrequentInTheSlowCalls: [
+        {
+          attribute: 'resource.k8s.pod.name',
+          value: 'api-1',
+          percentOfTheSlowCalls: 80,
+          percentOfTheOtherCallsAtMost: 25,
+          attributesWithTheSameShares: ['resource.k8s.node.name'],
+        },
+      ],
       service: { name: 'api', errorPercent: 20 },
       callers: [{ from: 'a/web', to: 'a/api' }],
       callees: [{ to: 'a/db-proxy', errorPercent: 30 }, { to: 'a/cache' }],

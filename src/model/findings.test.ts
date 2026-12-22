@@ -139,6 +139,13 @@ describe('findings', () => {
     ]);
   });
 
+  it('explains the limits of the pods, also for a service without errors', () => {
+    const pods = [{ container: 'cart', memory: 1000, memoryShare: 0.95 }];
+    expect(findings(service(stats(10, 0, 1), {}), graph, undefined, limits, { pods }, text)).toEqual([
+      'The container cart uses 95 % of its memory limit. Above the limit, it restarts.',
+    ]);
+  });
+
   it('does not explain a healthy service', () => {
     expect(findings(service(stats(10, 0, 1), {}), graph, undefined, limits, {}, text)).toEqual([]);
   });

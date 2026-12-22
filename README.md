@@ -2,7 +2,7 @@
 
 See which services call each other, which one is failing, and where the problem starts.
 
-![The service map during an incident. The side panel shows the failing service, its new version, and the exception.](https://raw.githubusercontent.com/evil8io/grafana-servicemap-panel/main/src/img/screenshot-map.png)
+![The service map during an incident. The side panel shows the failing service, its alert, and its callers and callees.](https://raw.githubusercontent.com/evil8io/grafana-servicemap-panel/main/src/img/screenshot-map.png)
 
 > This plugin is new and not in the Grafana catalog yet. You can [install it from a release](https://github.com/evil8io/grafana-servicemap-panel/blob/main/docs/setup.md#install-the-plugin).
 

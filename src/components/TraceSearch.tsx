@@ -5,19 +5,34 @@ import { Button, Icon, useStyles2 } from '@grafana/ui';
 import { Found } from '../data/useDetails';
 import { searchRange } from '../data/useServiceMap';
 
-export interface TraceSearch {
+export interface TraceSearch extends OpenSection {
   /** The time range of the search. */
   range: TimeRange;
   /** The time range that the user selected. A refresh does not change it. */
   id: string;
   /** The search can run. */
   on: boolean;
-  open: boolean;
-  onToggle: () => void;
   /** The time range in words, for example "the last 15 minutes". */
   period: string;
   /** Searches the complete time range. It is undefined when the search already does. */
   onComplete?: () => void;
+}
+
+export interface OpenSection {
+  open: boolean;
+  onToggle: () => void;
+}
+
+/** A section that opens by itself for a problem. */
+export function useOpenSection(problem: boolean): OpenSection {
+  const [found, setFound] = useState(problem);
+  const [choice, setChoice] = useState<boolean>();
+  // The section stays open when the problem ends, because the user can be reading it.
+  if (problem && !found) {
+    setFound(true);
+  }
+  const open = choice ?? found;
+  return { open, onToggle: () => setChoice(!open) };
 }
 
 /**
@@ -25,22 +40,15 @@ export interface TraceSearch {
  * last minutes of the time range. Without a problem, it starts when the user opens the section.
  */
 export function useTraceSearch(range: TimeRange, ready: boolean, problem: boolean): TraceSearch {
-  const [found, setFound] = useState(problem);
-  const [choice, setChoice] = useState<boolean>();
+  const section = useOpenSection(problem);
   const [complete, setComplete] = useState(false);
-  // The section stays open when the problem ends, because the user can be reading it.
-  if (problem && !found) {
-    setFound(true);
-  }
-  const open = choice ?? found;
   const part = searchRange(range);
   const all = complete || part === range;
   return {
     range: all ? range : part,
     id: JSON.stringify([range.raw, all]),
-    on: ready && open,
-    open,
-    onToggle: () => setChoice(!open),
+    ...section,
+    on: ready && section.open,
     period: all ? 'this time range' : 'the last 15 minutes',
     onComplete: all ? undefined : () => setComplete(true),
   };
@@ -62,7 +70,7 @@ export function useKept<T>(value: T, { id, open }: TraceSearch): T {
   return kept.value;
 }
 
-/** A section of the side panel that is always there. It is closed when the service does not have the problem. */
+/** A section of the side panel that the user can open. It is closed when the service does not have the problem. */
 export function TraceSection({
   title,
   note,
@@ -72,7 +80,7 @@ export function TraceSection({
   title: string;
   /** The text next to the title of a closed section. */
   note?: string;
-  search: TraceSearch;
+  search: OpenSection;
   children: React.ReactNode;
 }) {
   const s = useStyles2(styles);

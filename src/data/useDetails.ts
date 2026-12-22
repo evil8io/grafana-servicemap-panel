@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { DataFrame, dateTime, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
-import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo, TraceSearch } from '../model/exceptions';
+import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo } from '../model/exceptions';
 import { brokerQueries } from '../model/brokers';
+import { Difference, differences } from '../model/compare';
 import { Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
+import { ownGroups, PodList, podMatchers, podsOf } from '../model/pods';
 import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
 import { groupSlow, SlowOperation } from '../model/slow';
 import { causeAttributes, causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
@@ -23,6 +25,7 @@ import {
   Source,
   toRows,
   toSeries,
+  traceMetrics,
   traceRates,
 } from './api';
 import { averageSeconds, Metadata, rangeSeconds, searchRange } from './useServiceMap';
@@ -50,7 +53,7 @@ export interface Label {
   values: string[];
 }
 
-function useAsync<T>(key: string, load: () => Promise<T>) {
+export function useAsync<T>(key: string, load: () => Promise<T>) {
   const [state, setState] = useState<{ key: string; value?: T; error?: string }>({ key: '' });
   useEffect(() => {
     let current = true;
@@ -204,16 +207,18 @@ const HIDDEN = new Set([
 
 const RESTARTS = 'kube_pod_container_status_restarts_total';
 const LAST_REASON = 'kube_pod_container_status_last_terminated_reason';
-/** A longer list of pods makes the query too large. */
-const MAX_PODS = 200;
+/** A pod without a value in this time does not count as a running pod. */
+const RUNNING_SECONDS = 300;
 
 const infoSelector = (service: Service) =>
   `{__name__=~"target_info|traces_target_info", job=${JSON.stringify(jobOf(service))}}`;
 
 export interface ServiceInfo {
   labels: Label[];
-  /** The pods of the service, by namespace. */
-  pods: Array<{ namespace: string; pods: string[] }>;
+  /** The pods of the service in the time range, for its events. */
+  pods: PodList[];
+  /** The same pods, but a long list keeps the pods that run at the end of the time range. */
+  running: PodList[];
 }
 
 /** The labels of a service, from the service graph metrics and from target_info. */
@@ -221,7 +226,7 @@ export function useInfo(source: Source, range: TimeRange, metadata: Metadata, se
   const key = JSON.stringify([source, service.id, [...metadata.labels], range.from.valueOf(), range.to.valueOf()]);
   return useAsync<ServiceInfo>(key, async () => {
     if (service.kind !== 'service') {
-      return { labels: [], pods: [] };
+      return { labels: [], pods: [], running: [] };
     }
     const { side, matchers } = serviceSelectors(metadata.names, service);
     const seconds = `${rangeSeconds(range)}s`;
@@ -229,6 +234,7 @@ export function useInfo(source: Source, range: TimeRange, metadata: Metadata, se
     const result = await query(source, range, {
       graph: sumRate('total', matchers, { range: seconds }, by),
       info: `last_over_time(${infoSelector(service)}[${seconds}])`,
+      recent: `last_over_time(${infoSelector(service)}[${Math.min(RUNNING_SECONDS, rangeSeconds(range))}s])`,
     });
     const found = new Map<string, Set<string>>();
     const add = (row: Row, prefix: string) =>
@@ -240,23 +246,23 @@ export function useInfo(source: Source, range: TimeRange, metadata: Metadata, se
       });
     toRows(result.graph).forEach((row) => add(row, `${side}_`));
     // The same service can run in more than one cluster. Its rows in the other clusters are another card on the map.
-    const rows = toRows(result.info).filter((row) => inSameGroup(row, service.identities[0].labels));
+    const [rows, recent] = [result.info, result.recent].map((frames) =>
+      toRows(frames).filter((row) => inSameGroup(row, service.identities[0].labels))
+    );
     rows.forEach((row) => add(row, ''));
-    const pods = new Map<string, Set<string>>();
-    rows
-      .filter((row) => row.k8s_pod_name && row.k8s_namespace_name)
-      .forEach((row) => {
-        const namespace = String(row.k8s_namespace_name);
-        pods.set(namespace, (pods.get(namespace) ?? new Set()).add(String(row.k8s_pod_name)));
-      });
     return {
       labels: [...found]
         .map(([name, values]) => ({ name, values: [...values].sort() }))
         .sort((a, b) => a.name.localeCompare(b.name)),
-      pods: [...pods].map(([namespace, names]) => ({ namespace, pods: [...names].sort().slice(0, MAX_PODS) })),
+      pods: podsOf(rows),
+      running: podsOf(rows, recent),
     };
   });
 }
+
+/** The label names of kube-state-metrics. Without kube-state-metrics, the metric does not have labels. */
+export const kubeLabels = async (source: Source, range: TimeRange, pods: string[]) =>
+  namesOf(pods.length ? await labelNames(source, range, `${RESTARTS}{${pods[0]}}`) : []);
 
 /** The new versions, the restarts, and the out-of-memory restarts of a service in the time range. */
 export function useEvents(source: Source, range: TimeRange, service: Service, info?: ServiceInfo) {
@@ -266,22 +272,17 @@ export function useEvents(source: Source, range: TimeRange, service: Service, in
       return [];
     }
     const own = service.identities[0].labels;
-    const regex = (pods: string[]) => JSON.stringify(pods.map((p) => p.replace(/[.]/g, '\\.')).join('|'));
-    const pods = info.pods.map((p) => `namespace=${JSON.stringify(p.namespace)}, pod=~${regex(p.pods)}`);
+    const pods = podMatchers(info.pods);
     const [infoNames, kubeNames] = await Promise.all([
       labelNames(source, range, infoSelector(service)).then(namesOf),
-      pods.length ? labelNames(source, range, `${RESTARTS}{${pods[0]}}`).then(namesOf) : namesOf([]),
+      kubeLabels(source, range, pods),
     ]);
-    const groups = (names: Names) =>
-      Object.keys(own)
-        .filter((l) => names.has(l))
-        .map((l) => label(names, l));
+    const groups = (names: Names) => ownGroups(names, own).map((l) => label(names, l));
     const exprs: Record<string, string> = {};
     if (infoNames.has('service_version')) {
       const by = [label(infoNames, 'service_version'), ...groups(infoNames)];
       exprs.versions = `count by (${by.join(', ')}) (${infoSelector(service)})`;
     }
-    // Without kube-state-metrics, the metric does not have labels.
     if (kubeNames.size) {
       const by = ['pod', 'container', ...groups(kubeNames)].join(', ');
       exprs.restarts = `max by (${by}) (${pods.map((p) => `${RESTARTS}{${p}}`).join(' or ')})`;
@@ -306,31 +307,32 @@ export function useAttributes(traces?: Source): Attributes | undefined {
   return done !== key ? undefined : error ? NO_ATTRIBUTES : value;
 }
 
-export interface Found<T> {
+interface Result<V> {
   /** The value is undefined while a new search runs. After a refresh, the previous value stays until the search is done. */
-  value?: T[];
+  value?: V;
   error?: string;
   /** The panel cannot make a query, for example for a database without peer attributes. */
   impossible?: boolean;
 }
+export type Found<T> = Result<T[]>;
 
 /** The query is undefined when the search does not start yet, and empty when the search is not possible. */
-function useSearch<T>(
+function useSearch<V>(
   name: string,
   traces: Source | undefined,
   { range, id }: { range: TimeRange; id: string },
   traceql: string | undefined,
-  group: (result: TraceSearch) => T[]
-): Found<T> {
+  load: (traces: Source, range: TimeRange, traceql: string) => Promise<V>
+): Result<V> {
   const search = JSON.stringify([traces, traceql, id]);
   const key = JSON.stringify([name, search, range.from.valueOf(), range.to.valueOf()]);
-  const { value } = useAsync<{ search: string } & Found<T>>(key, async () => {
+  const { value } = useAsync<{ search: string } & Result<V>>(key, async () => {
     if (!traces || !traceql) {
       return { search };
     }
     // The error belongs to one search, so a new search does not show it.
-    return searchTraces(traces, range, traceql).then(
-      (result) => ({ search, value: group(result) }),
+    return load(traces, range, traceql).then(
+      (value) => ({ search, value }),
       (e) => ({ search, error: errorText(e) })
     );
   });
@@ -338,8 +340,8 @@ function useSearch<T>(
 }
 
 type SearchPeriod = Parameters<typeof useSearch>[2];
-export const useExceptions = (traces: Source | undefined, period: SearchPeriod, traceql?: string) =>
-  useSearch<Exception>('exceptions', traces, period, traceql, groupExceptions);
+export const useExceptions = (traces: Source | undefined, period: SearchPeriod, traceql?: string): Found<Exception> =>
+  useSearch('exceptions', traces, period, traceql, (...search) => searchTraces(...search).then(groupExceptions));
 
 /** The latest trace that a search finds. */
 export function useLatest(traces: Source, range: TimeRange, traceql: string) {
@@ -347,8 +349,14 @@ export function useLatest(traces: Source, range: TimeRange, traceql: string) {
   return useAsync(key, async () => ({ trace: latestOf(await searchTraces(traces, range, traceql, 20, 1)) }));
 }
 
-export const useSlow = (traces: Source | undefined, period: SearchPeriod, traceql?: string) =>
-  useSearch<SlowOperation>('slow', traces, period, traceql, groupSlow);
+export const useSlow = (traces: Source | undefined, period: SearchPeriod, traceql?: string): Found<SlowOperation> =>
+  useSearch('slow', traces, period, traceql, (...search) => searchTraces(...search).then(groupSlow));
+
+/** What the slow calls have in common. The value is empty when there are not enough calls for a comparison. */
+export const useDifferences = (traces: Source | undefined, period: SearchPeriod, traceql?: string) =>
+  useSearch<{ rows?: Difference[] }>('compare', traces, period, traceql, async (source, range, q) => ({
+    rows: differences(await traceMetrics(source, range, q), q),
+  }));
 
 export interface TimeShare {
   id: string;
@@ -549,9 +557,9 @@ export function useSameTraces(
       Promise.all(queries.map((query) => searchTraces(traces!, last, query, 300, 1))),
       // Without TraceQL metrics, the hosts without spans stay on the map.
       peers.length
-        ? Promise.all(queries.map((query) => traceRates(traces!, last, hostsInTraces(query, peers)))).catch(
-            () => undefined
-          )
+        ? Promise.all(
+            queries.flatMap((query) => hostsInTraces(query, peers)).map((query) => traceRates(traces!, last, query))
+          ).catch(() => undefined)
         : undefined,
     ]);
     const hosts =
