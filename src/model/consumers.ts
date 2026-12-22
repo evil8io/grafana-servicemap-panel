@@ -13,6 +13,11 @@ interface Consumer {
   last: number;
 }
 
+const receiverOf = (x: Consumer) => x.graph.services.get(x.call.target)!.identities[0];
+/** True when some labels are absent and the others are equal. */
+const isPartOf = (part: Record<string, string>, all: Record<string, string>) =>
+  Object.values(part).some((value) => !value) && Object.entries(part).every(([l, value]) => !value || value === all[l]);
+
 function toConsumers(series: Series[], groupBy: string[]): Consumer[] {
   return series.flatMap(({ labels, times, values }) => {
     const points = times.map((time, i) => ({ time, value: values[i] ?? 0 })).filter((p) => p.value > 0);
@@ -45,7 +50,17 @@ export function withUsualMessages(
     consumers.some(
       (y) => isActive(y) && y.call.source === x.call.source && y.first > start && y.first >= x.last - 2 * step
     );
-  const stopped = consumers.filter((x) => !isActive(x) && graph.services.has(x.call.source) && !isReplaced(x));
+  // Spans can be without a namespace for a short time, for example after the start of a pod or a collector.
+  const isIncomplete = (x: Consumer) => {
+    const own = receiverOf(x);
+    return consumers.some((y) => {
+      const { name, labels } = receiverOf(y);
+      return isActive(y) && name === own.name && isPartOf(own.labels, labels);
+    });
+  };
+  const stopped = consumers.filter(
+    (x) => !isActive(x) && graph.services.has(x.call.source) && !isReplaced(x) && !isIncomplete(x)
+  );
   if (!stopped.length) {
     return graph;
   }

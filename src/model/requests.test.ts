@@ -123,6 +123,16 @@ describe('withUsualMessages', () => {
     expect(stopped(average, series('worker', [4, 4, 0, 0, 0]))).toEqual(['worker']);
   });
 
+  it('ignores messages that were without a namespace for a short time', () => {
+    const incomplete = (values: number[]) => {
+      const { labels, ...rest } = series('worker', values);
+      return { ...rest, labels: { ...labels, server_service_namespace: '' } };
+    };
+    const active = build([broker, row('api', 'worker', 5, messages)]);
+    expect(stopped(active, series('worker', [5, 5, 5, 5]), incomplete([0, 1, 0, 0]))).toEqual([]);
+    expect(stopped(now, series('worker', [5, 5, 0, 0]), incomplete([0, 1, 0, 0]))).toContain('worker');
+  });
+
   it('does not mark a consumer with a replacement', () => {
     const renamed = build([broker, row('api', 'worker-v2', 5, messages)]);
     expect(stopped(renamed, series('worker', [4, 4, 0, 0]), series('worker-v2', [0, 0, 4, 4]))).toEqual([]);
