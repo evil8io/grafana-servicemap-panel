@@ -1003,10 +1003,10 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const exceptions = useExceptions(
     c.traces,
     errorSearch,
-    errorSearch.on ? relationExceptions(source, target, peers, c.attributes, proxy) : undefined
+    errorSearch.on ? relationExceptions(source, target, peers, c.attributes, call) : undefined
   );
   const logs = useLogs(c.logs, c.range, target);
-  const virtual = relationMeasuredByCaller(source, target, proxy);
+  const virtual = relationMeasuredByCaller(source, target, call);
   const spanSource = fromSpans(target, source);
   const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, {
     caller: true,
@@ -1016,18 +1016,18 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const slow = useSlow(
     c.traces,
     slowSearch,
-    limit === undefined || !slowSearch.on ? undefined : slowRelation(source, target, limit, peers, c.attributes, proxy)
+    limit === undefined || !slowSearch.on ? undefined : slowRelation(source, target, limit, peers, c.attributes, call)
   );
   const compared = useDifferences(
     c.traces,
     slowSearch,
     limit === undefined || !slowSearch.on
       ? undefined
-      : compareRelation(source, target, limit, peers, c.attributes, proxy)
+      : compareRelation(source, target, limit, peers, c.attributes, call)
   );
   const slowUrl =
     c.traces && limit !== undefined
-      ? tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes, limit, proxy))
+      ? tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes, limit, call))
       : undefined;
   const name = (x: Service) => (
     <button type="button" className={s.name} onClick={() => c.onSelect({ service: x.id })}>
@@ -1062,7 +1062,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
                     c,
                     matchers,
                     virtual,
-                    relationQuery(source, target, true, peers, c.attributes, undefined, proxy),
+                    relationQuery(source, target, true, peers, c.attributes, undefined, call),
                     spanSource
                   ),
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
@@ -1081,12 +1081,12 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
             all={tracesUrl(
               c.traces,
               c.range,
-              relationQuery(source, target, false, peers, c.attributes, undefined, proxy)
+              relationQuery(source, target, false, peers, c.attributes, undefined, call)
             )}
             errors={tracesUrl(
               c.traces,
               c.range,
-              relationQuery(source, target, true, peers, c.attributes, undefined, proxy)
+              relationQuery(source, target, true, peers, c.attributes, undefined, call)
             )}
             slow={slowLevel(call, c.limits) > 1 ? slowUrl : undefined}
           />
@@ -1095,6 +1095,12 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
         <CustomLinks target="relation" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
       </div>
       <Values stats={call} limits={c.limits} callerP95={virtual ? undefined : call.callerP95} />
+      {call.onlyCaller && (
+        <div className={s.sub}>
+          {source.name} measured these values. {target.name} did not send a span for these calls. They possibly failed
+          before they reached {target.name}.
+        </div>
+      )}
       {logs?.errors !== undefined && (
         <div className={s.row}>
           <span className={s.sub}>Error logs of {target.name}</span>

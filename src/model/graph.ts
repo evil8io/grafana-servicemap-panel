@@ -70,9 +70,11 @@ export const severity = (s: Stats, limits: Limits) => {
 
 /** True when only the spans of the callers show the errors and the latency of the service. */
 export const measuredByCallers = (s: Service) => s.kind !== 'service' || !!s.calledAsDatabase;
+export type SpansOfCall = Pick<Call, 'fromTraces' | 'onlyCaller'>;
 /** The same for one relation. A client without spans and a proxy do not have a client span, so the callee measures the call. */
-export const relationMeasuredByCaller = (source: Service, target: Service, proxy = false) =>
-  target.kind !== 'service' || (!!target.calledAsDatabase && source.kind !== 'client' && !proxy);
+export const relationMeasuredByCaller = (source: Service, target: Service, call: SpansOfCall = {}) =>
+  target.kind !== 'service' ||
+  ((!!target.calledAsDatabase || !!call.onlyCaller) && source.kind !== 'client' && !call.fromTraces);
 /** With a larger share of database calls to itself, a service is an application with the name of its database. */
 const MAX_SELF_SHARE = 0.1;
 
@@ -145,6 +147,13 @@ export function buildServiceGraph(
     }
   });
 
+  // Tempo also adds a relation for a client span that contains the name of the callee, when the callee does not send a span.
+  const hasSpanOfCallee = (row: Row) => {
+    const type = text(row.connection_type);
+    const named = row.virtual_node ? row.virtual_node === 'server' : hasLabels(row, 'client');
+    return type !== 'database' && !(type === 'virtual_node' && named);
+  };
+
   const labelsOfSide = (row: Row, side: 'client' | 'server') =>
     Object.fromEntries(['service_namespace', ...groupBy].map((l) => [l, text(row[`${side}_${l}`])]));
   // Spans can be without a namespace for a short time, for example after the start of a pod or a collector.
@@ -205,9 +214,13 @@ export function buildServiceGraph(
     const dns = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
     const own =
       findHost(view, hosts) ?? unnamed ?? (dns ? { name: dns[1], namespace: dns[2], short: false } : undefined);
-    // The peer attributes of a server span can contain the address of the service itself, which is not its caller.
+    // The peer attributes of a server span can contain the address of the service itself, which is not its caller. For a
+    // message broker, the eBPF instrumentation counts each request as a message that the broker gets from itself.
     const isCallee =
-      side === 'client' && own?.name === text(row.server) && own.namespace === text(row.server_service_namespace);
+      kind !== 'broker' &&
+      side === 'client' &&
+      own?.name === text(row.server) &&
+      own.namespace === text(row.server_service_namespace);
     if (!own || isCallee) {
       return { ...known, kind };
     }
@@ -244,7 +257,10 @@ export function buildServiceGraph(
 
   // All periods must use the same source for the values of a database, because a comparison of its own spans with the
   // spans of its callers shows a change that did not occur.
-  const relations = new Map<string, { source: string; target: string; database: number; other: number }>();
+  const relations = new Map<
+    string,
+    { source: string; target: string; database: number; other: number; calleeSpans: boolean }
+  >();
   reference.forEach((row) => {
     const [source, target] = (['client', 'server'] as const).map((side) => {
       const d = describe(row, side);
@@ -253,8 +269,15 @@ export function buildServiceGraph(
     // The root spans of a database do not have a caller, so they do not show how the other services call it.
     if (source.kind !== 'client') {
       const key = keyOf(source.id, target.id);
-      const sum = relations.get(key) ?? { source: source.id, target: target.id, database: 0, other: 0 };
+      const sum = relations.get(key) ?? {
+        source: source.id,
+        target: target.id,
+        database: 0,
+        other: 0,
+        calleeSpans: false,
+      };
       sum[row.connection_type === 'database' ? 'database' : 'other'] += Number(row.value) || 0;
+      sum.calleeSpans = sum.calleeSpans || hasSpanOfCallee(row);
       relations.set(key, sum);
     }
   });
@@ -358,6 +381,15 @@ export function buildServiceGraph(
       s.calledAsDatabase = true;
     }
   });
+  const withCalleeSpans = new Set<string>();
+  calls.forEach((c, key) => {
+    const target = services.get(c.target)!;
+    if (target.kind === 'service' && !target.calledAsDatabase && relations.get(key)?.calleeSpans === false) {
+      c.onlyCaller = true;
+    } else {
+      withCalleeSpans.add(c.target);
+    }
+  });
   // The other tables add values to the relations of the first table. They do not add a relation.
   const lookup = new Map<string, [Service, Service]>();
   tables.total.forEach((row) => {
@@ -424,8 +456,9 @@ export function buildServiceGraph(
   const callLatency = (table: Row[], virtual: boolean) =>
     completeFirst(table).forEach((row) => {
       const sides = existing(row);
-      if (sides && relationMeasuredByCaller(...sides) === virtual) {
-        addLatency(calls.get(keyOf(sides[0].id, sides[1].id)), row.value);
+      const call = sides && calls.get(keyOf(sides[0].id, sides[1].id));
+      if (sides && relationMeasuredByCaller(...sides, call) === virtual) {
+        addLatency(call, row.value);
       }
     });
   completeFirst(tables.clientP95).forEach((row) => {
@@ -440,7 +473,7 @@ export function buildServiceGraph(
   const targets = new Map(tables.total.map((row) => [serverKey(row, groupBy), serviceOf(row, 'server')]));
   completeFirst(tables.serviceP95).forEach((row) => {
     const target = targets.get(serverKey(row, groupBy));
-    addLatency(target && !measuredByCallers(target) ? target : undefined, row.value);
+    addLatency(target && !measuredByCallers(target) && withCalleeSpans.has(target.id) ? target : undefined, row.value);
   });
   const virtual = [...services.values()].filter((x) => measuredByCallers(x) && x.rate !== null);
   const latencies = new Map(tables.calleeP95.map((row) => [text(row.server), row.value]));

@@ -1,7 +1,7 @@
 import { Service } from '../types';
 import { COMPARED_VALUES } from './compare';
 import { Exception, VARIABLE_TEXT } from './exceptions';
-import { relationMeasuredByCaller, measuredByCallers } from './graph';
+import { measuredByCallers, relationMeasuredByCaller, SpansOfCall } from './graph';
 import { onSide } from './promql';
 
 const quote = (value: string) => JSON.stringify(value);
@@ -93,18 +93,18 @@ export function relationQuery(
   peerAttributes: string[],
   attributes: Attributes,
   slower?: number,
-  proxy = false
+  call: SpansOfCall = {}
 ): string {
   const error = errors ? ERROR : duration(slower);
   const root = spans([...own(target, attributes), CALLEE, ROOT, error]);
   if (!sendsSpans(source)) {
     return root;
   }
-  if (relationMeasuredByCaller(source, target, proxy)) {
+  if (relationMeasuredByCaller(source, target, call)) {
     return spans([...own(source, attributes), CALLER, peer(target, peerAttributes), error]);
   }
   const relation = (caller: string, callee: string) =>
-    `${spans([...own(source, attributes), proxy ? PROXY : CALLER, caller])} &> ${spans([...own(target, attributes), CALLEE, callee])}`;
+    `${spans([...own(source, attributes), call.fromTraces ? PROXY : CALLER, caller])} &> ${spans([...own(target, attributes), CALLEE, callee])}`;
   // The caller and the callee can report an error independently, for example for a timeout.
   const calls = errors ? `(${relation(ERROR, '')}) || (${relation('', ERROR)})` : relation('', duration(slower));
   return hasLooseCallees(source) ? `(${calls}) || ${root}` : calls;
@@ -208,7 +208,7 @@ export const slowCalls = (s: Service, seconds: number, peerAttributes: string[],
 export const compareCalls = (s: Service, seconds: number, peerAttributes: string[], attributes: Attributes) =>
   s.kind === 'client' ? '' : serviceQuery(s, false, peerAttributes, attributes) + compare(seconds);
 
-type Rest = [peerAttributes: string[], attributes: Attributes, proxy?: boolean];
+type Rest = [peerAttributes: string[], attributes: Attributes, call?: SpansOfCall];
 export const slowRelation = (source: Service, target: Service, seconds: number, ...more: Rest) =>
   calleeSpans(source, target, seconds, ...more) + OPERATION;
 export const compareRelation = (source: Service, target: Service, seconds: number, ...more: Rest) =>
@@ -221,13 +221,13 @@ function calleeSpans(
   seconds: number | undefined,
   peerAttributes: string[],
   attributes: Attributes,
-  proxy = false
+  call: SpansOfCall = {}
 ): string {
-  if (!sendsSpans(source) || relationMeasuredByCaller(source, target, proxy)) {
-    return relationQuery(source, target, false, peerAttributes, attributes, seconds);
+  if (!sendsSpans(source) || relationMeasuredByCaller(source, target, call)) {
+    return relationQuery(source, target, false, peerAttributes, attributes, seconds, call);
   }
   // This operator returns only the spans of the callee.
-  const calls = `${spans([...own(source, attributes), proxy ? PROXY : CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}`;
+  const calls = `${spans([...own(source, attributes), call.fromTraces ? PROXY : CALLER])} > ${spans([...own(target, attributes), CALLEE, duration(seconds)])}`;
   const root = spans([...own(target, attributes), CALLEE, ROOT, duration(seconds)]);
   return hasLooseCallees(source) ? `((${calls}) || ${root})` : calls;
 }
@@ -255,9 +255,9 @@ export function relationExceptions(
   target: Service,
   peerAttributes: string[],
   attributes: Attributes,
-  proxy = false
+  call: SpansOfCall = {}
 ): string {
-  if (relationMeasuredByCaller(source, target, proxy)) {
+  if (relationMeasuredByCaller(source, target, call)) {
     return sendsSpans(source)
       ? spans([...own(source, attributes), CALLER, peer(target, peerAttributes), FAILURE]) + FIELDS
       : '';
@@ -268,7 +268,7 @@ export function relationExceptions(
   if (!sendsSpans(source)) {
     return `(${roots})${FIELDS}`;
   }
-  const caller = spans([...own(source, attributes), proxy ? PROXY : CALLER]);
+  const caller = spans([...own(source, attributes), call.fromTraces ? PROXY : CALLER]);
   const calls = `(${caller} > ${spans([...callee, CALLEE, FAILURE])}) || (${caller} > ${spans([...callee, CALLEE])} >> ${spans([...callee, FAILURE])})`;
   return `(${hasLooseCallees(source) ? `${calls} || ${roots}` : calls})${FIELDS}`;
 }

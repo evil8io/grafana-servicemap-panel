@@ -168,6 +168,8 @@ export interface Call extends Stats {
   callerP95: number | null;
   /** The relation is from the traces, because the caller does not create client spans. */
   fromTraces?: boolean;
+  /** Only the caller has a span for these calls, for example because they fail before they reach the callee. */
+  onlyCaller?: boolean;
   /** The target consumes messages of the source. */
   messages?: boolean;
   /** The rate in the last day, and the time of the last messages, for a consumer that does not receive them now. */

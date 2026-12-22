@@ -146,7 +146,7 @@ describe('TraceQL', () => {
     }
     // A client without spans and a proxy do not have a client span.
     expect(relationQuery(user, orders, true, peers, none)).toContain('resource.service.name = "orders"');
-    expect(relationQuery(web, orders, true, peers, none, undefined, true)).toContain(
+    expect(relationQuery(web, orders, true, peers, none, undefined, { fromTraces: true })).toContain(
       'resource.service.name = "orders"'
     );
     const other = service('billing', { kind: 'database' });

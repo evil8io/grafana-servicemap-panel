@@ -206,6 +206,22 @@ describe('buildServiceGraph', () => {
     expect(names(['service_namespace'], [])[0]).toEqual(['10.0.0.7', '']);
   });
 
+  it('shows a message broker one time when its own spans contain its name as the caller', () => {
+    const virtual = { connection_type: 'virtual_node' };
+    const total = [row('shop/cart', 'shop/kafka', 5), row('kafka', 'shop/kafka', 40, virtual)];
+    const hosts = [hostsOfJobs([{ job: 'shop/kafka' }], [])];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
+    expect([...graph.services.values()].map((s) => s.name).sort()).toEqual(['cart', 'kafka']);
+    // An HTTP server can also have its own address in its spans. That address does not show who calls it.
+    const web = [row('shop/cart', 'shop/web', 5), row('web', 'shop/web', 40, virtual)];
+    const other = buildServiceGraph(
+      tables(web),
+      ['cluster', 'service_namespace'],
+      [hostsOfJobs([{ job: 'shop/web' }], [])]
+    );
+    expect(other.calls.filter((c) => c.source === c.target)).toEqual([]);
+  });
+
   it('shows a message broker with spans of its own one time, in its namespace', () => {
     const total = [
       row('user', 'shop/nats', 1, { connection_type: 'virtual_node' }),

@@ -16,7 +16,7 @@ import { graphSelectors } from '../data/useDetails';
 import { namesOf } from './names';
 import { addRelations, requestQueries, withRequests } from './requests';
 import { choiceOfTarget, focusChoices, focusTarget, labelsOf, searchesOf, servicesOfJob } from './scope';
-import { attributesOf, relationExceptions, slowRelation } from './traceql';
+import { attributesOf, relationExceptions, relationQuery, slowRelation } from './traceql';
 import { Focus } from '../types';
 
 const groupBy = ['cluster', 'service_namespace'];
@@ -76,6 +76,71 @@ describe('requests from the span metrics', () => {
     expect(named(withRequests(called, names, [], []), 'api').failed).toBe(2);
     const noStatus = namesOf(['service.name', 'service.namespace', 'cluster', 'span.kind']);
     expect(named(withRequests(called, noStatus, [request(20)], []), 'api').failed).toBe(2);
+  });
+});
+
+describe('calls without a span of the callee', () => {
+  const [web, viaAttribute] = ['page', 'web'].map((name) => ({
+    ...row(name, 'api', 1, { server_service_namespace: '', server_cluster: '', connection_type: 'virtual_node' }),
+  }));
+  const linked = [row('gateway', 'api', 10), row('web', 'api', 10)];
+  const peers = [hostsOfJobs([{ job: 'shop/api' }], [])];
+  const latency = (value: number, ...rows: Row[]) => rows.map((x) => ({ ...x, value }));
+  const build = (total: Row[], reference = total) =>
+    buildServiceGraph(
+      {
+        ...NO_TABLES,
+        total,
+        clientP95: latency(0.5, web, viaAttribute),
+        serverP95: [...latency(0, web, viaAttribute), ...latency(0.2, ...linked)],
+        serviceP95: latency(0.2, ...total),
+      },
+      groupBy,
+      peers,
+      reference
+    );
+  const callOf = (g: typeof graph, source: string) => g.calls.find((c) => c.source === named(g, source).id)!;
+
+  it('uses the spans of the caller', () => {
+    const found = build([...linked, web]);
+    const call = callOf(found, 'page');
+    expect(call).toMatchObject({ onlyCaller: true, p95: 0.5 });
+    expect(callOf(found, 'gateway')).toMatchObject({ p95: 0.2 });
+    expect(callOf(found, 'gateway').onlyCaller).toBeUndefined();
+    const [page, api] = [named(found, 'page'), named(found, 'api')];
+    expect(api).toMatchObject({ kind: 'service', p95: 0.2 });
+    const attributes = attributesOf([]);
+    const calls = 'resource.service.name = "page"';
+    for (const query of [
+      relationQuery(page, api, false, ['peer.service'], attributes, undefined, call),
+      relationQuery(page, api, true, ['peer.service'], attributes, undefined, call),
+      relationExceptions(page, api, ['peer.service'], attributes, call),
+      slowRelation(page, api, 1, ['peer.service'], attributes, call),
+    ]) {
+      expect(query).toContain(calls);
+      expect(query).toContain('span.peer.service = "api"');
+      expect(query).not.toContain('resource.service.name = "api"');
+    }
+  });
+
+  it('uses the spans of the callee when it has a span for a part of the calls, in each period', () => {
+    const all = [...linked, viaAttribute];
+    expect(callOf(build(all), 'web')).toMatchObject({ p95: 0.2 });
+    expect(callOf(build(all), 'web').onlyCaller).toBeUndefined();
+    expect(callOf(build([viaAttribute], all), 'web').onlyCaller).toBeUndefined();
+  });
+
+  it('does not have a latency for a service without a span', () => {
+    const out = row('api', 'stock', 1);
+    expect(named(build([web, out]), 'api')).toMatchObject({ kind: 'service', rate: 1, p95: null });
+  });
+
+  it('uses the spans of a consumer that a broker without spans calls', () => {
+    const consumer = row('queue', 'api', 1, { ...user, connection_type: 'virtual_node' });
+    const mark = (first: Row) => build([first, row('api', 'stock', 1)]).calls[0].onlyCaller;
+    expect(mark(consumer)).toBeUndefined();
+    expect(mark({ ...web, virtual_node: 'server' })).toBe(true);
+    expect(mark({ ...web, virtual_node: 'client' })).toBeUndefined();
   });
 });
 
@@ -306,8 +371,8 @@ describe('a database that sends its own traces', () => {
     const own = 'resource.service.name = "orders"';
     expect(relationExceptions(api, target, ['db.name'], attributes)).not.toContain(own);
     expect(relationExceptions(client, target, ['db.name'], attributes)).toContain(own);
-    expect(relationExceptions(api, target, ['db.name'], attributes, true)).toContain(own);
-    expect(slowRelation(api, target, 1, ['db.name'], attributes, true)).toContain(own);
+    expect(relationExceptions(api, target, ['db.name'], attributes, { fromTraces: true })).toContain(own);
+    expect(slowRelation(api, target, 1, ['db.name'], attributes, { fromTraces: true })).toContain(own);
   });
 
   it('is in the focus with the traces of its callers', () => {
