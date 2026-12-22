@@ -70,8 +70,19 @@ For a slow service, the side panel shows:
 - since when it is slow, if most calls are slow or only some, and if more load can be the cause
 - "Where the time goes": how long the service waits for each service it calls, and how much time it needs itself. If it calls several services at the same time, the total can be more than 100 %
 - "Slowest operations": the slow calls in the latest 100 traces, with their query or route, and how many of them failed
+- "What the slow calls have in common": the attributes that are more frequent in the slow calls than in the others, for example one pod, route, version, or customer
 
 "Errors" and "Slowest operations" are open for a service with that problem, and closed for a healthy service. Open one to start its search. Callers without spans do not have these sections. The search reads the last 15 minutes, and a button extends it to the complete time range.
+
+The comparison under "Slowest operations" reads all calls of the same period, not only the latest traces. This needs TraceQL metrics in Tempo. Without them, the comparison is not there.
+
+- It shows at most five attributes. For example, `http.route = /api/tape` with 20 % of the slow calls and 0 % of the others means that this route is a part of the problem, but not all of it.
+- An attribute counts only if the difference is at least 10 percentage points, if a call with this value is about 3 times as likely to be slow as a call without it, and if chance does not explain it.
+- Several attributes can describe the same calls, for example a pod and its node. The list then shows one of them, and its tooltip shows the others.
+- Technical IDs, ports, and sizes are not in the list. The attributes that the panel uses to find the calls are not there either.
+- It needs at least 30 slow calls and 30 other calls. With fewer calls, chance often makes one value look important. For a service with few requests, search the complete time range.
+
+For a service with traces, "Compare in Traces Drilldown" opens the same kind of comparison for all attributes. Traces Drilldown selects the slow calls itself, so its values can differ.
 
 Databases, message brokers, and external systems usually do not send traces. Their values come from the services that call them. If such a system is slow, the side panel compares its callers: if all of them see the problem, the system itself is the likely cause. If only one does, look at that caller and the network between them. The panel also links to the logs of the callers.
 

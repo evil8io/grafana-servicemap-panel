@@ -718,8 +718,26 @@ describe('scope', () => {
     expect(askAboutMap(shop, limits, [], { from: 0, to: 60000 }, problemOrigins(shop, limits)).data).toMatchObject({
       probableCausesWithTheMostProbableFirst: [{ name: 'a/db-proxy', problem: 'errors', errorPercent: 30 }],
     });
-    const { data } = askAboutService(shop, named(shop, 'api'), { from: 0, to: 60000 });
+    const node = { attribute: 'resource.k8s.node.name', value: 'node-1' };
+    const pod = {
+      attribute: 'resource.k8s.pod.name',
+      value: 'api-1',
+      slow: 0.8,
+      other: 0.25,
+      atMost: true,
+      same: [node],
+    };
+    const { data } = askAboutService(shop, named(shop, 'api'), { from: 0, to: 60000, differences: [pod] });
     expect(data).toMatchObject({
+      attributesThatAreMoreFrequentInTheSlowCalls: [
+        {
+          attribute: 'resource.k8s.pod.name',
+          value: 'api-1',
+          percentOfTheSlowCalls: 80,
+          percentOfTheOtherCallsAtMost: 25,
+          attributesWithTheSameShares: ['resource.k8s.node.name'],
+        },
+      ],
       service: { name: 'api', errorPercent: 20 },
       callers: [{ from: 'a/web', to: 'a/api' }],
       callees: [{ to: 'a/db-proxy', errorPercent: 30 }, { to: 'a/cache' }],

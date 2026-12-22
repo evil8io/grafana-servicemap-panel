@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { DataFrame, dateTime, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
-import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo, TraceSearch } from '../model/exceptions';
+import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo } from '../model/exceptions';
 import { brokerQueries } from '../model/brokers';
+import { Difference, differences } from '../model/compare';
 import { Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
@@ -24,6 +25,7 @@ import {
   Source,
   toRows,
   toSeries,
+  traceMetrics,
   traceRates,
 } from './api';
 import { averageSeconds, Metadata, rangeSeconds, searchRange } from './useServiceMap';
@@ -306,31 +308,32 @@ export function useAttributes(traces?: Source): Attributes | undefined {
   return done !== key ? undefined : error ? NO_ATTRIBUTES : value;
 }
 
-export interface Found<T> {
+interface Result<V> {
   /** The value is undefined while a new search runs. After a refresh, the previous value stays until the search is done. */
-  value?: T[];
+  value?: V;
   error?: string;
   /** The panel cannot make a query, for example for a database without peer attributes. */
   impossible?: boolean;
 }
+export type Found<T> = Result<T[]>;
 
 /** The query is undefined when the search does not start yet, and empty when the search is not possible. */
-function useSearch<T>(
+function useSearch<V>(
   name: string,
   traces: Source | undefined,
   { range, id }: { range: TimeRange; id: string },
   traceql: string | undefined,
-  group: (result: TraceSearch) => T[]
-): Found<T> {
+  load: (traces: Source, range: TimeRange, traceql: string) => Promise<V>
+): Result<V> {
   const search = JSON.stringify([traces, traceql, id]);
   const key = JSON.stringify([name, search, range.from.valueOf(), range.to.valueOf()]);
-  const { value } = useAsync<{ search: string } & Found<T>>(key, async () => {
+  const { value } = useAsync<{ search: string } & Result<V>>(key, async () => {
     if (!traces || !traceql) {
       return { search };
     }
     // The error belongs to one search, so a new search does not show it.
-    return searchTraces(traces, range, traceql).then(
-      (result) => ({ search, value: group(result) }),
+    return load(traces, range, traceql).then(
+      (value) => ({ search, value }),
       (e) => ({ search, error: errorText(e) })
     );
   });
@@ -338,8 +341,8 @@ function useSearch<T>(
 }
 
 type SearchPeriod = Parameters<typeof useSearch>[2];
-export const useExceptions = (traces: Source | undefined, period: SearchPeriod, traceql?: string) =>
-  useSearch<Exception>('exceptions', traces, period, traceql, groupExceptions);
+export const useExceptions = (traces: Source | undefined, period: SearchPeriod, traceql?: string): Found<Exception> =>
+  useSearch('exceptions', traces, period, traceql, (...search) => searchTraces(...search).then(groupExceptions));
 
 /** The latest trace that a search finds. */
 export function useLatest(traces: Source, range: TimeRange, traceql: string) {
@@ -347,8 +350,14 @@ export function useLatest(traces: Source, range: TimeRange, traceql: string) {
   return useAsync(key, async () => ({ trace: latestOf(await searchTraces(traces, range, traceql, 20, 1)) }));
 }
 
-export const useSlow = (traces: Source | undefined, period: SearchPeriod, traceql?: string) =>
-  useSearch<SlowOperation>('slow', traces, period, traceql, groupSlow);
+export const useSlow = (traces: Source | undefined, period: SearchPeriod, traceql?: string): Found<SlowOperation> =>
+  useSearch('slow', traces, period, traceql, (...search) => searchTraces(...search).then(groupSlow));
+
+/** What the slow calls have in common. The value is empty when there are not enough calls for a comparison. */
+export const useDifferences = (traces: Source | undefined, period: SearchPeriod, traceql?: string) =>
+  useSearch<{ rows?: Difference[] }>('compare', traces, period, traceql, async (source, range, q) => ({
+    rows: differences(await traceMetrics(source, range, q), q),
+  }));
 
 export interface TimeShare {
   id: string;

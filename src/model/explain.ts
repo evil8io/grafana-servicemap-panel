@@ -1,4 +1,5 @@
 import { Call, FiringAlert, Marks, Origin, ProblemKind, Service, ServiceGraph, Stats } from '../types';
+import { Difference } from './compare';
 import { ServiceEvent } from './events';
 import { Exception } from './exceptions';
 import { ContainerUse } from './pods';
@@ -26,6 +27,8 @@ export interface Facts {
   origin?: ProblemKind;
   alerts?: FiringAlert[];
   slowOperations?: SlowOperation[];
+  /** What the slow calls have in common. */
+  differences?: Difference[];
   timeShares?: Array<{ name: string; share: number; perCall: number }>;
   findings?: string[];
   pods?: ContainerUse[];
@@ -134,6 +137,17 @@ const details = (f: Facts) => ({
           medianSeconds: round(x.median),
           maxSeconds: round(x.max),
           slowestTraceId: x.traceId,
+        })),
+      }
+    : {}),
+  ...(f.differences?.length
+    ? {
+        attributesThatAreMoreFrequentInTheSlowCalls: f.differences.map((x) => ({
+          attribute: x.attribute,
+          value: x.value.slice(0, MAX_STACK),
+          percentOfTheSlowCalls: round(100 * x.slow),
+          [x.atMost ? 'percentOfTheOtherCallsAtMost' : 'percentOfTheOtherCalls']: round(100 * x.other),
+          ...(x.same.length ? { attributesWithTheSameShares: x.same.map((y) => y.attribute) } : {}),
         })),
       }
     : {}),

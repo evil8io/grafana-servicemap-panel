@@ -203,13 +203,17 @@ describe('links', () => {
 
   it('opens the traces of a service with its attributes', () => {
     const url = new URL(
-      `http://x${tracesDrilldownUrl('', 'tempo', cart, attributesOf(['service.name', 'service.namespace']), true, 1, 2)}`
+      `http://x${tracesDrilldownUrl('', 'tempo', cart, attributesOf(['service.name', 'service.namespace']), 'errors', 1, 2)}`
     );
     expect(url.searchParams.getAll('var-filters')).toEqual([
       'resource.service.name|=|cart',
       'resource.service.namespace|=|a__gfp__b',
     ]);
     expect(url.searchParams.get('var-metric')).toBe('errors');
+    expect(url.searchParams.get('actionView')).toBe('traceList');
+    expect(tracesDrilldownUrl('', 'tempo', cart, attributesOf([]), 'duration', 1, 2)).toContain(
+      'var-metric=duration&actionView=comparison'
+    );
   });
 });
 

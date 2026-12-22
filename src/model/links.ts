@@ -77,13 +77,16 @@ export function exploreUrl(
 
 export const TRACES_APP = 'grafana-exploretraces-app';
 
-/** Traces Drilldown filters single spans. It does not have a filter for the caller of a span. */
+/**
+ * Traces Drilldown filters single spans. It does not have a filter for the caller of a span. For the duration, it opens
+ * the comparison of the slow calls with the others.
+ */
 export function tracesDrilldownUrl(
   subUrl: string,
   dataSource: string,
   service: Service,
   attributes: Map<string, string>,
-  errors: boolean,
+  metric: 'rate' | 'errors' | 'duration',
   from: number,
   to: number
 ) {
@@ -92,8 +95,8 @@ export function tracesDrilldownUrl(
     from: String(from),
     to: String(to),
     'var-primarySignal': service.rate === null ? 'true' : 'kind=server',
-    'var-metric': errors ? 'errors' : 'rate',
-    actionView: 'traceList',
+    'var-metric': metric,
+    actionView: metric === 'duration' ? 'comparison' : 'traceList',
   });
   const own = Object.entries(service.identities[0]?.labels ?? {}).filter(
     ([name, value]) => value && attributes.has(name)

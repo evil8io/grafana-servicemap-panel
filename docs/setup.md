@@ -203,7 +203,7 @@ Example: `/d/my-dashboard?var-job=${job:percentencode}&from=${__from}&to=${__to}
 
 If your Grafana has the [Grafana Assistant](https://grafana.com/docs/grafana-cloud/platform/grafana-assistant/), the toolbar and the side panel have a button with a sparkle. It opens the Assistant with a question, the facts on your screen, and your data sources. Nothing is sent before you send the question.
 
-The facts can contain error messages, stack traces, and database queries. Select "Without error messages" or "Off" in the option "Explain with AI" if you do not want that. A self-managed Grafana needs a connection to a Grafana Cloud stack for the Assistant.
+The facts can contain error messages, stack traces, database queries, and attributes of slow calls, for example a route or the ID of a customer. In the option "Explain with AI", "Without error messages" removes the messages, the stack traces, and the queries, and "Off" removes the button. A self-managed Grafana needs a connection to a Grafana Cloud stack for the Assistant.
 
 ## Large systems
 
