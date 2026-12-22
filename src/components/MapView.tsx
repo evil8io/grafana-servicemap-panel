@@ -367,7 +367,8 @@ export function MapView(props: Props) {
           label: g.label,
           size: count,
           nested: !!g.groups.length,
-          depth: g.depth,
+          // The first group with a box has the first shade.
+          depth: Math.max(0, g.depth - placed.visible.onlyOuter.length),
           onToggle: () => onToggle(id, false),
         };
         const plane: Node = {
