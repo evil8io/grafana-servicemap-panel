@@ -32,8 +32,33 @@ export interface ContainerUse {
   waiting?: number;
 }
 
+/** The pods of a service in one namespace. */
+export interface PodList {
+  namespace: string;
+  pods: string[];
+}
+
+/** A longer list of pods makes the query too large. */
+const MAX_PODS = 200;
+
+/** The pods in the rows of target_info. The limit does not remove a pod of the recent rows for another pod. */
+export function podsOf(rows: Row[], recent: Row[] = []): PodList[] {
+  const found = new Map<string, Set<string>>();
+  [recent, rows].forEach((list) =>
+    list
+      .filter((row) => row.k8s_pod_name && row.k8s_namespace_name)
+      .map((row) => [String(row.k8s_namespace_name), String(row.k8s_pod_name)])
+      .sort(([, a], [, b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .forEach(([namespace, pod]) => found.set(namespace, (found.get(namespace) ?? new Set()).add(pod)))
+  );
+  // The same pods always have the same order, so that a refresh finds the label names in the cache.
+  return [...found.keys()]
+    .sort()
+    .map((namespace) => ({ namespace, pods: [...found.get(namespace)!].slice(0, MAX_PODS).sort() }));
+}
+
 /** One matcher for each namespace. */
-export const podMatchers = (pods: Array<{ namespace: string; pods: string[] }>) =>
+export const podMatchers = (pods: PodList[]) =>
   pods.map(
     (p) =>
       `namespace=${JSON.stringify(p.namespace)}, pod=~${JSON.stringify(p.pods.map((x) => x.replace(/[.]/g, '\\.')).join('|'))}`
@@ -71,7 +96,8 @@ export function podQueries(
     );
   };
   const memory = by('max', containers.map((m) => `${MEMORY}{${m}}`).join(' or '));
-  const cpu = by('sum', rate(CPU));
+  // The metric can contain a container twice, for example from two endpoints of the kubelet or from two replicas.
+  const cpu = by('max', rate(CPU));
   const highest = (expr: string) => `max by (container) (${expr})`;
   return {
     memory: highest(memory),

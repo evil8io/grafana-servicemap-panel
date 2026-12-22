@@ -7,7 +7,7 @@ import { Difference, differences } from '../model/compare';
 import { Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
-import { ownGroups, podMatchers } from '../model/pods';
+import { ownGroups, PodList, podMatchers, podsOf } from '../model/pods';
 import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
 import { groupSlow, SlowOperation } from '../model/slow';
 import { causeAttributes, causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
@@ -207,16 +207,18 @@ const HIDDEN = new Set([
 
 const RESTARTS = 'kube_pod_container_status_restarts_total';
 const LAST_REASON = 'kube_pod_container_status_last_terminated_reason';
-/** A longer list of pods makes the query too large. */
-const MAX_PODS = 200;
+/** A pod without a value in this time does not count as a running pod. */
+const RUNNING_SECONDS = 300;
 
 const infoSelector = (service: Service) =>
   `{__name__=~"target_info|traces_target_info", job=${JSON.stringify(jobOf(service))}}`;
 
 export interface ServiceInfo {
   labels: Label[];
-  /** The pods of the service, by namespace. */
-  pods: Array<{ namespace: string; pods: string[] }>;
+  /** The pods of the service in the time range, for its events. */
+  pods: PodList[];
+  /** The same pods, but a long list keeps the pods that run at the end of the time range. */
+  running: PodList[];
 }
 
 /** The labels of a service, from the service graph metrics and from target_info. */
@@ -224,7 +226,7 @@ export function useInfo(source: Source, range: TimeRange, metadata: Metadata, se
   const key = JSON.stringify([source, service.id, [...metadata.labels], range.from.valueOf(), range.to.valueOf()]);
   return useAsync<ServiceInfo>(key, async () => {
     if (service.kind !== 'service') {
-      return { labels: [], pods: [] };
+      return { labels: [], pods: [], running: [] };
     }
     const { side, matchers } = serviceSelectors(metadata.names, service);
     const seconds = `${rangeSeconds(range)}s`;
@@ -232,6 +234,7 @@ export function useInfo(source: Source, range: TimeRange, metadata: Metadata, se
     const result = await query(source, range, {
       graph: sumRate('total', matchers, { range: seconds }, by),
       info: `last_over_time(${infoSelector(service)}[${seconds}])`,
+      recent: `last_over_time(${infoSelector(service)}[${Math.min(RUNNING_SECONDS, rangeSeconds(range))}s])`,
     });
     const found = new Map<string, Set<string>>();
     const add = (row: Row, prefix: string) =>
@@ -243,20 +246,16 @@ export function useInfo(source: Source, range: TimeRange, metadata: Metadata, se
       });
     toRows(result.graph).forEach((row) => add(row, `${side}_`));
     // The same service can run in more than one cluster. Its rows in the other clusters are another card on the map.
-    const rows = toRows(result.info).filter((row) => inSameGroup(row, service.identities[0].labels));
+    const [rows, recent] = [result.info, result.recent].map((frames) =>
+      toRows(frames).filter((row) => inSameGroup(row, service.identities[0].labels))
+    );
     rows.forEach((row) => add(row, ''));
-    const pods = new Map<string, Set<string>>();
-    rows
-      .filter((row) => row.k8s_pod_name && row.k8s_namespace_name)
-      .forEach((row) => {
-        const namespace = String(row.k8s_namespace_name);
-        pods.set(namespace, (pods.get(namespace) ?? new Set()).add(String(row.k8s_pod_name)));
-      });
     return {
       labels: [...found]
         .map(([name, values]) => ({ name, values: [...values].sort() }))
         .sort((a, b) => a.name.localeCompare(b.name)),
-      pods: [...pods].map(([namespace, names]) => ({ namespace, pods: [...names].sort().slice(0, MAX_PODS) })),
+      pods: podsOf(rows),
+      running: podsOf(rows, recent),
     };
   });
 }

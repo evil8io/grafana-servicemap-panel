@@ -2,7 +2,8 @@ import { act, renderHook } from '@testing-library/react';
 import { dateTime, FieldType, TimeRange, toDataFrame } from '@grafana/data';
 import { Service } from '../types';
 import { labelNames, query } from './api';
-import { ServiceInfo } from './useDetails';
+import { ServiceInfo, useInfo } from './useDetails';
+import { Metadata } from './useServiceMap';
 import { usePods } from './usePods';
 
 jest.mock('@grafana/runtime', () => ({}));
@@ -19,7 +20,8 @@ const own: Partial<Service> = {
   identities: [{ name: 'cart', labels: { cluster: 'eu' } }],
 };
 const service = own as Service;
-const info: ServiceInfo = { labels: [], pods: [{ namespace: 'shop', pods: ['cart-1'] }] };
+const list = [{ namespace: 'shop', pods: ['cart-1'] }];
+const info: ServiceInfo = { labels: [], pods: list, running: list };
 const result = (value: number) => ({
   memory: [
     toDataFrame({
@@ -44,6 +46,32 @@ beforeEach(() => {
   queries.mockReset().mockResolvedValue(result(1000));
 });
 
+describe('useInfo', () => {
+  it('finds the running pods between many old pods, with one request', async () => {
+    const rows = (pods: string[]) => [
+      toDataFrame({
+        fields: [
+          { name: 'k8s_pod_name', type: FieldType.string, values: pods },
+          { name: 'k8s.namespace.name', type: FieldType.string, values: pods.map(() => 'shop') },
+          { name: 'Value', type: FieldType.number, values: pods.map(() => 1) },
+        ],
+      }),
+    ];
+    const old = Array.from({ length: 240 }, (_, i) => `cart-5${String(i).padStart(3, '0')}`);
+    queries.mockResolvedValue({ graph: [], info: rows([...old, 'cart-7']), recent: rows(['cart-7']) });
+    const metadata = { labels: new Map(), names: new Map() } as unknown as Metadata;
+    const hook = renderHook(() => useInfo(source, range(0), metadata, service));
+    await flush();
+    expect(queries).toHaveBeenCalledTimes(1);
+    expect(queries.mock.calls[0][2]).toMatchObject({
+      info: expect.stringContaining('[3600s]'),
+      recent: expect.stringContaining('[300s]'),
+    });
+    expect(hook.result.current.value?.running[0].pods).toContain('cart-7');
+    expect(hook.result.current.value?.pods).toEqual([{ namespace: 'shop', pods: old.slice(0, 200) }]);
+  });
+});
+
 describe('usePods', () => {
   it('sends one request, and keeps the values during a refresh', async () => {
     const hook = run(info);
@@ -59,7 +87,7 @@ describe('usePods', () => {
   });
 
   it('sends nothing without known pods, for example for a database', async () => {
-    const hook = run({ labels: [], pods: [] });
+    const hook = run({ labels: [], pods: [], running: [] });
     await flush();
     expect(hook.result.current.value).toEqual([]);
     expect(labels).not.toHaveBeenCalled();

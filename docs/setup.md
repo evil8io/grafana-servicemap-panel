@@ -170,7 +170,7 @@ The metrics with `container_` come from cAdvisor, which is part of the kubelet. 
 
 The metrics with `kube_` come from kube-state-metrics. The panel shows "no limit" and "no request" only if `kube_pod_container_status_restarts_total` contains the pods. Without this metric, you see only the used amounts.
 
-The panel finds the pods in `target_info`, as for the restarts. If you have more than one cluster, these metrics need the cluster label that you group by. Otherwise, pods with the same name and namespace in two clusters count together.
+The panel finds the pods in `target_info`, as for the restarts. If you have more than one cluster, these metrics need the cluster label that you group by. Otherwise, the panel cannot separate pods with the same name and namespace in two clusters.
 
 ## Traces
 

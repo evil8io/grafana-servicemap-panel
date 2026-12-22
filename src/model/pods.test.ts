@@ -8,6 +8,7 @@ import {
   podFindings,
   podMatchers,
   podQueries,
+  podsOf,
   podsNote,
 } from './pods';
 import { Service, ServiceGraph } from '../types';
@@ -15,6 +16,29 @@ import { Service, ServiceGraph } from '../types';
 const row = (container: string, value: number | null) => ({ container, value });
 const cart = (more: Partial<ContainerUse> = {}): ContainerUse => ({ container: 'cart', memory: 2 ** 27, ...more });
 const texts = (x: ContainerUse) => containerLines(x).map((l) => `${l.name}: ${l.text}${l.high ? ' (high)' : ''}`);
+
+describe('podsOf', () => {
+  const info = (pod: string, namespace = 'shop') => ({ k8s_pod_name: pod, k8s_namespace_name: namespace });
+  const old = Array.from({ length: 240 }, (_, i) => info(`cart-5${String(i).padStart(3, '0')}`));
+
+  it('keeps the running pods in a list with many old pods', () => {
+    const running = [info('cart-7b'), info('cart-7a')];
+    const [{ pods }, ...others] = podsOf([...running, ...old], running);
+    expect(others).toEqual([]);
+    expect(pods).toHaveLength(200);
+    expect(pods.slice(-2)).toEqual(['cart-7a', 'cart-7b']);
+  });
+
+  it('returns the same list for a service with few pods, also with a pod that does not send values now', () => {
+    const rows = [info('cart-2'), info('web-1', 'a'), info('cart-1'), info('', 'shop')];
+    const expected = [
+      { namespace: 'a', pods: ['web-1'] },
+      { namespace: 'shop', pods: ['cart-1', 'cart-2'] },
+    ];
+    expect(podsOf(rows)).toEqual(expected);
+    expect(podsOf(rows, [info('cart-2')])).toEqual(expected);
+  });
+});
 
 describe('podQueries', () => {
   const own = { service_namespace: 'shop', k8s_cluster_name: 'eu', team: '' };
@@ -33,6 +57,10 @@ describe('podQueries', () => {
       `max by (container) (max by (namespace, pod, container) (container_memory_working_set_bytes{${container}}) / ` +
         'max by (namespace, pod, container) ({__name__=~"kube_pod_container_resource_limits|kube_pod_init_container_resource_limits", ' +
         'namespace="shop", pod=~"cart-1|cart-2\\\\.a", k8s_cluster_name="eu", resource="memory"}))'
+    );
+    // A sum counts a container twice when the metric has two series for it.
+    expect(queries.cpu).toBe(
+      `max by (container) (max by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{${container}}[5m])))`
     );
     expect(queries.throttled).toBe(
       'max by (container) (' +

@@ -104,7 +104,7 @@ Without a limit or a request, you see the used amount. Only containers with a CP
 
 The section is closed for a healthy service, with the highest memory next to the title. It opens, and the list of findings above it gets a line, if a container uses at least 90 % of its memory limit, or if more than 25 % of its CPU periods are throttled. The 25 % is the default of the alert `CPUThrottlingHigh` in kubernetes-mixin. The color of the service on the map does not change.
 
-Databases, hosts, and callers without spans do not have this section, because the panel does not know their pods.
+Databases, hosts, and callers without spans do not have this section, because the panel does not know their pods. For a service with more than 200 pods in one namespace, the panel reads 200 of them, and the running pods come first.
 
 ## Proxies without client spans
 
