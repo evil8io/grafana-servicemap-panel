@@ -77,6 +77,23 @@ Databases, message brokers, and external systems usually do not send traces. The
 
 For a message broker, the map shows the messages that the producers send, without a latency. The consumers have their own line from the producer.
 
+## Pods
+
+The section "Pods" in the side panel shows if a service is slow or restarts because of the limits of its pods. It has one entry for each container name. Each value is from the pod with the highest value in the last 5 minutes:
+
+| Value                      | Meaning                                                                                       |
+| -------------------------- | --------------------------------------------------------------------------------------------- |
+| Memory                     | Share of the memory limit. A container that goes above its limit restarts                     |
+| CPU                        | Share of the CPU request. It can be more than 100 %, because a request is not a limit         |
+| Throttled by the CPU limit | Share of the CPU periods in which the container had to wait, because it reached its CPU limit |
+| Waits for CPU              | Share of the time in which a process of the container waited for a CPU                        |
+
+Without a limit or a request, you see the used amount. Only containers with a CPU limit show if they are throttled. "Waits for CPU" does not have a warning, because there is no official limit for it.
+
+The section is closed for a healthy service, with the highest memory next to the title. It opens, and the list of findings above it gets a line, if a container uses at least 90 % of its memory limit, or if more than 25 % of its CPU periods are throttled. The 25 % is the default of the alert `CPUThrottlingHigh` in kubernetes-mixin. The color of the service on the map does not change.
+
+Databases, hosts, and callers without spans do not have this section, because the panel does not know their pods.
+
 ## Proxies without client spans
 
 Tempo adds a line only when the caller creates a client span and the callee creates a server span. Some proxies, for example nginx with its own tracing module, create only a server span. The map then does not have a line from the proxy to the next service.

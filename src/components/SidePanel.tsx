@@ -40,6 +40,7 @@ import {
   useSlow,
   useTimeShares,
 } from '../data/useDetails';
+import { usePods } from '../data/usePods';
 import { averageSeconds, Metadata, rangeSeconds } from '../data/useServiceMap';
 import { TraceInfo } from '../model/exceptions';
 import { findings } from '../model/findings';
@@ -70,6 +71,7 @@ import { ExplainButton } from './ExplainButton';
 import { latencyText, rateText, shareText, slowerText, timeText } from './format';
 import { Graph } from './Graph';
 import { Logo } from './Logo';
+import { Pods } from './Pods';
 import { SlowOperations, TimeShares } from './SlowCalls';
 import { TraceLogs } from './TraceLogs';
 import { TraceResult, TraceSearch, TraceSection, useKept, useTraceSearch } from './TraceSearch';
@@ -659,6 +661,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const causes = useCauses(c.source, c.range, c.metadata, service);
   const { value: info } = useInfo(c.source, c.range, c.metadata, service);
   const { value: events } = useEvents(c.source, c.range, service, info);
+  const { value: pods } = usePods(c.source, c.range, service, info);
   const { matchers } = serviceSelectors(c.metadata.names, service);
   const isSlow = slowLevel(service, c.limits) > 1;
   const errorSearch = useTraceSearch(c.range, c.ready, hasErrors(service, c.limits));
@@ -702,6 +705,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       p50: toSeries(graphs.value?.p50 ?? [])[0],
       errors: toSeries(graphs.value?.errors ?? [])[0],
       events,
+      pods,
     },
     { clock: (time) => dateTimeFormat(time, { format: 'HH:mm', timeZone: c.timeZone }), seconds: timeText }
   );
@@ -799,6 +803,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
                   slowOperations: withoutQueries(slow.value, c.options.assistant),
                   timeShares: shares,
                   findings: found,
+                  pods,
                   events,
                   origin: marks?.origin?.kind,
                   alerts: marks?.alerts,
@@ -850,6 +855,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
       {slowFirst && latencyDetails}
       {errorDetails}
       {!slowFirst && latencyDetails}
+      <Pods containers={pods ?? []} />
       <Graphs {...c} found={graphs} events={events} withoutLatency={!!spanSource} before={service.change?.earlier} />
       {events && events.length > 0 && (
         <Section title="Events">

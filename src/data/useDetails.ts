@@ -6,6 +6,7 @@ import { brokerQueries } from '../model/brokers';
 import { Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
+import { ownGroups, podMatchers } from '../model/pods';
 import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
 import { groupSlow, SlowOperation } from '../model/slow';
 import { causeAttributes, causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
@@ -50,7 +51,7 @@ export interface Label {
   values: string[];
 }
 
-function useAsync<T>(key: string, load: () => Promise<T>) {
+export function useAsync<T>(key: string, load: () => Promise<T>) {
   const [state, setState] = useState<{ key: string; value?: T; error?: string }>({ key: '' });
   useEffect(() => {
     let current = true;
@@ -258,6 +259,10 @@ export function useInfo(source: Source, range: TimeRange, metadata: Metadata, se
   });
 }
 
+/** The label names of kube-state-metrics. Without kube-state-metrics, the metric does not have labels. */
+export const kubeLabels = async (source: Source, range: TimeRange, pods: string[]) =>
+  namesOf(pods.length ? await labelNames(source, range, `${RESTARTS}{${pods[0]}}`) : []);
+
 /** The new versions, the restarts, and the out-of-memory restarts of a service in the time range. */
 export function useEvents(source: Source, range: TimeRange, service: Service, info?: ServiceInfo) {
   const key = JSON.stringify([source, service.id, info?.pods, range.from.valueOf(), range.to.valueOf()]);
@@ -266,22 +271,17 @@ export function useEvents(source: Source, range: TimeRange, service: Service, in
       return [];
     }
     const own = service.identities[0].labels;
-    const regex = (pods: string[]) => JSON.stringify(pods.map((p) => p.replace(/[.]/g, '\\.')).join('|'));
-    const pods = info.pods.map((p) => `namespace=${JSON.stringify(p.namespace)}, pod=~${regex(p.pods)}`);
+    const pods = podMatchers(info.pods);
     const [infoNames, kubeNames] = await Promise.all([
       labelNames(source, range, infoSelector(service)).then(namesOf),
-      pods.length ? labelNames(source, range, `${RESTARTS}{${pods[0]}}`).then(namesOf) : namesOf([]),
+      kubeLabels(source, range, pods),
     ]);
-    const groups = (names: Names) =>
-      Object.keys(own)
-        .filter((l) => names.has(l))
-        .map((l) => label(names, l));
+    const groups = (names: Names) => ownGroups(names, own).map((l) => label(names, l));
     const exprs: Record<string, string> = {};
     if (infoNames.has('service_version')) {
       const by = [label(infoNames, 'service_version'), ...groups(infoNames)];
       exprs.versions = `count by (${by.join(', ')}) (${infoSelector(service)})`;
     }
-    // Without kube-state-metrics, the metric does not have labels.
     if (kubeNames.size) {
       const by = ['pod', 'container', ...groups(kubeNames)].join(', ');
       exprs.restarts = `max by (${by}) (${pods.map((p) => `${RESTARTS}{${p}}`).join(' or ')})`;

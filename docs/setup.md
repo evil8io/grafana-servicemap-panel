@@ -10,6 +10,7 @@
 | Optional: Loki or Grafana Cloud Logs                                     | Links to logs and the number of error logs                |
 | Optional: [span metrics](#span-metrics)                                  | The most frequent errors, and the errors by version       |
 | Optional: [target and Kubernetes metrics](#versions-restarts-and-alerts) | New versions, restarts, and labels of a service           |
+| Optional: [container metrics](#cpu-and-memory-of-the-pods)               | The CPU and memory of the pods of a service               |
 
 To ignore very long calls in native histograms, you need Prometheus 3.11 or later, or a recent Mimir. On an older version, set "Ignore calls longer than" to 0.
 
@@ -153,6 +154,23 @@ Prometheus and Mimir write `ALERTS` for their own alert rules. An alert belongs 
 - `job`, as `namespace/name`
 
 If the alert also has `service_namespace` or a label that you group by, that label has to match too.
+
+## CPU and memory of the pods
+
+| Metric                                                                                    | Used for                                                            |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `container_memory_working_set_bytes`                                                      | Memory. Without it, the side panel does not have the section "Pods" |
+| `container_cpu_usage_seconds_total`                                                       | CPU                                                                 |
+| `container_cpu_cfs_throttled_periods_total` and `container_cpu_cfs_periods_total`         | Throttled CPU periods                                               |
+| `container_pressure_cpu_waiting_seconds_total`                                            | The time that a container waits for CPU                             |
+| `kube_pod_container_resource_limits` and `kube_pod_container_resource_requests`           | The limits and requests                                             |
+| `kube_pod_init_container_resource_limits` and `kube_pod_init_container_resource_requests` | The limits and requests of sidecars that are init containers        |
+
+The metrics with `container_` come from cAdvisor, which is part of the kubelet. The kubelet has the metric with `pressure` by default since Kubernetes 1.34, on nodes with cgroup v2 and pressure stall information in the Linux kernel.
+
+The metrics with `kube_` come from kube-state-metrics. The panel shows "no limit" and "no request" only if `kube_pod_container_status_restarts_total` contains the pods. Without this metric, you see only the used amounts.
+
+The panel finds the pods in `target_info`, as for the restarts. If you have more than one cluster, these metrics need the cluster label that you group by. Otherwise, pods with the same name and namespace in two clusters count together.
 
 ## Traces
 
