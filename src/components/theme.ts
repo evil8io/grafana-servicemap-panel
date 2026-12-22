@@ -23,6 +23,8 @@ export const problemFill = (theme: GrafanaTheme2, level: number) =>
   level === 3 ? theme.colors.error.main : theme.isDark ? '#a35200' : '#8a4600';
 
 export const planeColor = (theme: GrafanaTheme2) => (theme.isDark ? theme.colors.background.secondary : '#eceef1');
+/** A group that contains other groups. */
+export const outerPlaneColor = (theme: GrafanaTheme2) => (theme.isDark ? '#1b2333' : '#dde6f5');
 
 export const eventColor = (theme: GrafanaTheme2, kind: EventKind) =>
   theme.visualization.getColorByName(kind === 'version' ? 'blue' : kind === 'oom' ? 'red' : 'orange');

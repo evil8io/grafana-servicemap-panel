@@ -36,6 +36,8 @@ After an incident of more than a day, compare with "1 week earlier". "Before the
 
 The bar above the map answers the question where to look first. It shows at most three services, the most probable cause first. Click a service to open it on the map.
 
+With a focus, the bar shows only causes in the focus: the selected services and all their callers and callees on the map. The panel still looks at all services to decide where a problem starts. If the cause is outside the focus, no service in the focus gets the blame for it. Under "View" or in the panel options, you can show the causes of all services, or turn off the bar and the labels such as "Errors start here".
+
 The panel finds them with fixed rules:
 
 1. It compares each relation with the earlier period and gives it a level: critical, warning, or healthy. A change counts only with at least 3 failed calls, or at least 10 calls for the latency.
@@ -54,6 +56,8 @@ For a slow service, the side panel shows:
 - since when it is slow, if most calls are slow or only some, and if more load can be the cause
 - "Where the time goes": how long the service waits for each service it calls, and how much time it needs itself. If it calls several services at the same time, the total can be more than 100 %
 - "Slowest operations": the slow calls in the latest 100 traces, with their query or route, and how many of them failed
+
+"Errors" and "Slowest operations" are open for a service with that problem, and closed for a healthy service. Open one to start its search. The search reads the last 15 minutes, and a button extends it to the complete time range.
 
 Databases, message brokers, and external systems usually do not send traces. Their values come from the services that call them. If such a system is slow, the side panel compares its callers: if all of them see the problem, the system itself is the likely cause. If only one does, look at that caller and the network between them. The panel also links to the logs of the callers.
 
@@ -74,7 +78,7 @@ With a label filter, the values count only the calls that match the filter.
 
 ## Focus
 
-Click a service and choose "Focus service" or "Focus namespace". Then select only callers, only callees, or both, and how many steps to follow. To move the focus, select another service in the list next to "Focus". If the panel option "Focus" contains a dashboard variable, a new value of the variable also moves the focus.
+Select a service, a namespace, or another group in the "Focus on" list. The list contains the groups of each "Group by" label. You can also click a service and choose "Focus service" or "Focus namespace". The map then shows all direct and indirect callers and callees. To see less, select only callers or only callees, or fewer steps. If the panel option "Focus" contains a dashboard variable, a new value of the variable also moves the focus.
 
 With a Tempo data source, a focus with more than one step shows only services from the same traces. The toolbar shows how many services it hides, and a click brings them back. The panel reads the latest 600 traces for this, so a rare service can be missing. For a consumer that stopped, it reads the traces of its last messages. For databases and hosts without spans, it uses TraceQL metrics and the option "Peer attributes". Without TraceQL metrics, all hosts of the remaining services stay on the map.
 

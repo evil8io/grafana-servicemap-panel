@@ -2,7 +2,7 @@ import { withUsualMessages } from './consumers';
 import { buildServiceGraph, compareGraphs, markStopped, NO_TABLES, problemOrigins, Row, withRecent } from './graph';
 import { namesOf } from './names';
 import { addRelations, requestQueries, withRequests } from './requests';
-import { focusChoices, servicesOfJob } from './scope';
+import { choiceOfTarget, focusChoices, focusTarget, labelsOf, servicesOfJob } from './scope';
 
 const groupBy = ['cluster', 'service_namespace'];
 const row = (client: string, server: string, value: number, more: Row = {}): Row => ({
@@ -136,9 +136,45 @@ describe('focus', () => {
     expect(servicesOfJob(graph, 'shop/user')).toEqual([]);
   });
 
-  it('offers all services or one service of each namespace', () => {
-    expect(focusChoices(graph, false).map((c) => c.label)).toEqual(['api', 'orders-db', 'proxy', 'user']);
+  const listOf = (g: typeof graph) => focusChoices(g).map((c) => [c.groupLabel, c.label, c.description]);
+
+  it('offers the groups of each label and then the services', () => {
+    expect(listOf(graph).slice(0, 2)).toEqual([
+      ['cluster', 'eu', ''],
+      ['service_namespace', 'shop', 'eu'],
+    ]);
+    expect(
+      focusChoices(graph)
+        .filter((c) => !c.groupLabel)
+        .map((c) => c.label)
+    ).toEqual(['api', 'orders-db', 'proxy', 'user']);
+  });
+
+  it('finds the services of each choice, and the choice of each focus', () => {
+    focusChoices(graph).forEach((choice) => {
+      const focus = { ...JSON.parse(choice.value), steps: 0 };
+      const target = focusTarget(graph, focus);
+      expect(target.ids.length).toBeGreaterThan(0);
+      expect(choiceOfTarget(graph, focus, target)).toBe(choice.value);
+    });
     const api = named(graph, 'api');
-    expect(focusChoices(graph, true, api)).toEqual([{ value: api.id, label: 'shop', description: 'eu' }]);
+    const eu = focusTarget(graph, { group: ['eu'], steps: 0 });
+    expect(eu.ids).toContain(api.id);
+    const shop = focusTarget(graph, { group: ['eu', 'shop'], steps: 0 });
+    expect(labelsOf(graph, shop.group!)).toEqual({ cluster: 'eu', service_namespace: 'shop' });
+    expect(focusTarget(graph, { group: ['us'], steps: 0 }).ids).toEqual([]);
+  });
+
+  it('selects the group for a focus on the namespace of a service', () => {
+    const focus = { id: named(graph, 'api').id, namespace: true, steps: 0 };
+    expect(choiceOfTarget(graph, focus, focusTarget(graph, focus))).toBe('{"group":["eu","shop"]}');
+  });
+
+  it('offers a namespace that is not a group', () => {
+    const flat = buildServiceGraph({ ...NO_TABLES, total: [row('web', 'api', 5)] }, []);
+    const [choice] = focusChoices(flat);
+    expect(choice).toMatchObject({ label: 'shop', groupLabel: 'service_namespace' });
+    const focus = { ...JSON.parse(choice.value), steps: 0 };
+    expect(focusTarget(flat, focus).ids).toContain(named(flat, 'api').id);
   });
 });

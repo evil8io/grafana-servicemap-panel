@@ -14,7 +14,7 @@ See which services call each other, which one is failing, and where the problem 
 - **Open the details.** Click a service or a line to see its graphs, callers, callees, errors, exceptions with stack traces, slowest operations, and where the time goes.
 - **Jump to traces and logs.** Every service and every call links to the matching traces and logs.
 - **Keep large systems readable.** Group services by cluster, namespace, or any other label. Open only the groups you need.
-- **Focus.** Show one service or namespace with its callers and callees, or only the calls with problems.
+- **Focus.** Show one service, namespace, or cluster with its callers and callees, or only the calls with problems.
 - **Use a list** when you want to sort services instead of following lines.
 - **Share what you see.** The URL contains your view.
 - **Ask the Grafana Assistant** to explain a service or the complete map, if you use it.

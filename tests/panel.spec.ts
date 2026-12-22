@@ -59,7 +59,7 @@ test.describe('demo shop', () => {
       .first()
       .click();
     await page.getByRole('button', { name: 'Focus service' }).click();
-    const focus = page.getByRole('combobox', { name: 'Service in the focus' });
+    const focus = page.getByRole('combobox', { name: 'Focus', exact: true });
     await expect(focus).toHaveValue('checkout-service');
     await focus.click();
     await focus.fill('payment-service');
@@ -68,6 +68,34 @@ test.describe('demo shop', () => {
       .first()
       .click();
     await expect(focus).toHaveValue('payment-service');
+  });
+
+  test('starts a focus on a namespace from the list', async ({ page }) => {
+    const focus = page.getByRole('combobox', { name: 'Focus', exact: true });
+    await focus.click();
+    await focus.fill('payments');
+    await page
+      .getByRole('option', { name: /payments/ })
+      .first()
+      .click();
+    await expect(focus).toHaveValue('payments');
+    await expect(page.getByRole('combobox', { name: 'Steps around the focus' })).toHaveValue('All steps');
+    await page.getByRole('button', { name: 'Show all services' }).click();
+    await expect(focus).toHaveValue('');
+  });
+
+  test('searches the traces of a healthy service when the user opens a section', async ({ page }) => {
+    await page.getByRole('radio', { name: 'List' }).check({ force: true });
+    await page
+      .getByRole('button', { name: /search-service/ })
+      .first()
+      .click();
+    const details = page.getByRole('complementary', { name: 'Details' });
+    const section = details.getByRole('button', { name: /^Slowest operations/ });
+    await expect(section).toHaveAttribute('aria-expanded', 'false');
+    await section.click();
+    await expect(details).toContainText(/in the latest traces of/);
+    await expect(details).not.toContainText('Searching');
   });
 
   test('offers to remove the filters of an empty map', async ({ page }) => {

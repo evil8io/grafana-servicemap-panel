@@ -556,9 +556,14 @@ export const MAX_ORIGINS = 3;
  * The services where a problem starts, with the most probable cause first. Such a service has a problem, but it does not
  * call another service with a problem. New problems are more important than problems that were there before, and critical
  * problems are more important than warnings. The less important problems count only without more important ones. For a
- * database, the problem starts in the caller if the other callers do not have the problem.
+ * database, the problem starts in the caller if the other callers do not have the problem. The calls of all services
+ * decide where a problem starts, also when the result contains only the services of a focus.
  */
-export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
+export function problemOrigins(
+  graph: ServiceGraph,
+  limits: Limits,
+  only?: Pick<ReadonlyMap<string, unknown>, 'has'>
+): Origin[] {
   const others = graph.calls.filter((c) => c.source !== c.target);
   const changed = (s: Changed) =>
     !!s.stopped || (!!s.change && (slowLevel(s, limits) > 1 || (s.change.errors && severity(s, limits) > 1)));
@@ -576,8 +581,21 @@ export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
     [false, others.filter((c) => fails(c, 3))],
     [false, others.filter((c) => fails(c, 2))],
   ];
-  const [fresh, calls] = choices.find(([, list]) => list.length) ?? [false, []];
   const compared = others.some((c) => c.change);
+  for (const [fresh, calls] of choices) {
+    const origins = originsOf(graph, calls, limits)
+      .filter((o) => !only || only.has(o.service.id))
+      .slice(0, MAX_ORIGINS)
+      .map((o) => ({ ...o, isNew: compared ? fresh : undefined }));
+    if (origins.length) {
+      return origins;
+    }
+  }
+  return [];
+}
+
+/** The services where the problem of these calls starts, with the most probable cause first. */
+function originsOf(graph: ServiceGraph, calls: Call[], limits: Limits): Origin[] {
   return deepest(graph, calls)
     .map((id) => {
       const own = calls.filter((c) => c.target === id);
@@ -596,12 +614,11 @@ export function problemOrigins(graph: ServiceGraph, limits: Limits): Origin[] {
         target.kind === 'service' ? [] : comparedCallers(target, graph, limits, { errors, slow: !errors });
       const affected = callers.filter((c) => c.affected);
       const service = affected.length === 1 && callers.length > 1 ? affected[0].service : target;
-      return { service, kind, isNew: compared ? fresh : undefined, impact, level };
+      return { service, kind, impact, level };
     })
     .sort((a, b) => b.level - a.level || b.impact - a.impact)
     .filter((x, i, all) => all.findIndex((y) => y.service === x.service) === i)
-    .slice(0, MAX_ORIGINS)
-    .map(({ service, kind, isNew }) => ({ service, kind, isNew }));
+    .map(({ service, kind }) => ({ service, kind }));
 }
 
 /** The services at the end of the relations. */
@@ -640,11 +657,11 @@ function deepest(graph: ServiceGraph, calls: Call[]): string[] {
 }
 
 /** The groups by their titles. The URL contains the titles, because they are shorter than the IDs. */
-const titlesOf = (graph: ServiceGraph, id: string): string[] => {
+export const titlesOf = (graph: ServiceGraph, id: string): string[] => {
   const g = graph.groups.get(id)!;
   return [...(g.parent ? titlesOf(graph, g.parent) : []), g.title];
 };
-const samePath = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+export const samePath = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 export function groupStates(graph: ServiceGraph, state: GroupState): Map<string, boolean> {
   const result = new Map<string, boolean>();

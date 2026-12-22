@@ -18,9 +18,9 @@ export interface SlowOperation {
 }
 
 /** Above this number of seconds, a call counts as slow. Without an earlier period, the slowest 5 % of the calls count. */
-export function slowLimit(s: Stats & { change?: Change }, limits: Limits): number | undefined {
+export function slowLimit(s: Stats & { change?: Change; average?: Stats }, limits: Limits): number | undefined {
   const before = s.change?.earlier?.p95;
-  return slowLevel(s, limits) > 1 && before ? before * limits.slow : (s.p95 ?? undefined);
+  return slowLevel(s, limits) > 1 && before ? before * limits.slow : (s.p95 ?? s.average?.p95 ?? undefined);
 }
 
 export function groupSlow(result: TraceSearch): SlowOperation[] {

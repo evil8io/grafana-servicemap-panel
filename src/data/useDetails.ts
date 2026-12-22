@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DataFrame, dateTime, TimeRange } from '@grafana/data';
 import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../model/events';
-import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo } from '../model/exceptions';
+import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo, TraceSearch } from '../model/exceptions';
 import { brokerQueries } from '../model/brokers';
 import { Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
@@ -10,7 +10,7 @@ import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent
 import { groupSlow, SlowOperation } from '../model/slow';
 import { causeAttributes, causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
 import { Identity, Service, ServiceGraph } from '../types';
-import { anySpan, Attributes, attributesOf, hostsInTraces, proxyQueries } from '../model/traceql';
+import { Attributes, attributesOf, hostsInTraces, proxyQueries } from '../model/traceql';
 import {
   errorText,
   hasApp,
@@ -307,12 +307,26 @@ export function useAttributes(traces?: Source): Attributes | undefined {
   return error ? NO_ATTRIBUTES : value;
 }
 
-export function useExceptions(traces: Source | undefined, range: TimeRange, traceql: string) {
-  const key = JSON.stringify([traces, traceql, range.from.valueOf(), range.to.valueOf()]);
-  return useAsync<Exception[]>(key, async () =>
-    traces && traceql ? groupExceptions(await searchTraces(traces, range, traceql)) : []
-  );
+/** The value is undefined while a new search runs. After a refresh, the previous value stays until the search is done. */
+function useSearch<T>(
+  name: string,
+  traces: Source | undefined,
+  range: TimeRange,
+  traceql: string,
+  group: (result: TraceSearch) => T[]
+) {
+  const [from, to] = [range.from.valueOf(), range.to.valueOf()];
+  // A refresh moves a relative time range, but does not change its length.
+  const search = JSON.stringify([traces, traceql, to - from]);
+  const { value, error } = useAsync(JSON.stringify([name, search, from, to]), async () => ({
+    search,
+    list: traces && traceql ? group(await searchTraces(traces, range, traceql)) : [],
+  }));
+  return { value: value?.search === search ? value.list : undefined, error };
 }
+
+export const useExceptions = (traces: Source | undefined, range: TimeRange, traceql: string) =>
+  useSearch<Exception>('exceptions', traces, range, traceql, groupExceptions);
 
 /** The latest trace that a search finds. */
 export function useLatest(traces: Source, range: TimeRange, traceql: string) {
@@ -320,12 +334,8 @@ export function useLatest(traces: Source, range: TimeRange, traceql: string) {
   return useAsync(key, async () => ({ trace: latestOf(await searchTraces(traces, range, traceql, 20, 1)) }));
 }
 
-export function useSlow(traces: Source | undefined, range: TimeRange, traceql: string) {
-  const key = JSON.stringify(['slow', traces, traceql, range.from.valueOf(), range.to.valueOf()]);
-  return useAsync<SlowOperation[]>(key, async () =>
-    traces && traceql ? groupSlow(await searchTraces(traces, range, traceql)) : []
-  );
-}
+export const useSlow = (traces: Source | undefined, range: TimeRange, traceql: string) =>
+  useSearch<SlowOperation>('slow', traces, range, traceql, groupSlow);
 
 export interface TimeShare {
   id: string;
@@ -505,19 +515,18 @@ const until = (range: TimeRange, time: number): TimeRange => {
   return { from, to, raw: { from, to } };
 };
 
-/** The services in the same traces as the service. The value is undefined while the search runs. */
+/** The services in the same traces as the focus. The value is undefined while the search runs. */
 export function useSameTraces(
   traces: Source | undefined,
   range: TimeRange,
   peers: string[],
-  on: boolean,
-  namespace: boolean,
-  service?: Service,
+  /** The searches for the traces of the focus. It is undefined when the map does not need them. */
+  searches: ((attributes: Attributes) => string[]) | undefined,
   /** The time of the last messages, for a consumer that stopped. It does not have newer traces. */
   stopped?: number
 ) {
-  const attributes = useAttributes(on && service ? traces : undefined);
-  const queries = on && traces && service && attributes ? anySpan(service, namespace, peers, attributes) : [];
+  const attributes = useAttributes(searches ? traces : undefined);
+  const queries = searches && attributes ? searches(attributes) : [];
   const q = [...queries, stopped ?? ''].join();
   const key = JSON.stringify([traces, q, range.from.valueOf(), range.to.valueOf()]);
   const { key: done, value } = useAsync(key, async () => {

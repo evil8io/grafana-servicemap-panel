@@ -4,6 +4,7 @@ import { causeAttributes } from './spanMetrics';
 import { exploreUrl, logLabels, logql, logsDrilldownUrl, traceLogql, tracesDrilldownUrl } from './links';
 import { namesOf } from './names';
 import {
+  anySpanInGroup,
   attributesOf,
   causeQuery,
   exceptionQuery,
@@ -51,7 +52,18 @@ describe('URL', () => {
       focus: { id: 'x', steps: -1, direction: 5 },
       groups: { open: 'x', closed: [[5]] },
     };
-    expect(fromParam(JSON.stringify(bad), defaults)).toEqual({ ...defaults, focus: { id: 'x', steps: 1 } });
+    expect(fromParam(JSON.stringify(bad), defaults)).toEqual({ ...defaults, focus: { id: 'x', steps: 0 } });
+    expect(fromParam('{"focus":{"group":[5]},"causes":"x","causeLabels":1}', defaults)).toEqual(defaults);
+  });
+
+  it('keeps a focus on a group and the choice of the causes', () => {
+    const view = {
+      ...defaults,
+      causes: 'all' as const,
+      causeLabels: false,
+      focus: { group: ['eu', 'shop'], steps: 0 },
+    };
+    expect(fromParam(toParam(view, defaults), defaults)).toEqual(view);
   });
 });
 
@@ -60,6 +72,14 @@ describe('TraceQL', () => {
     ({ name, namespace: 'shop', kind: 'service', identities: [{ name, labels: {} }], rate: 1, ...more }) as Service;
 
   const none = attributesOf([]);
+
+  it('finds the traces of a group only with the attributes of all its labels', () => {
+    const labels = { k8s_cluster_name: 'eu', service_namespace: 'shop' };
+    expect(anySpanInGroup(labels, attributesOf(['k8s.cluster.name']))[0]).toBe(
+      '{ resource.k8s.cluster.name = "eu" && resource.service.namespace = "shop" && (kind = server || kind = consumer) }'
+    );
+    expect(anySpanInGroup(labels, none)).toEqual([]);
+  });
 
   it('finds the calls between two services', () => {
     expect(relationQuery(service('web'), service('cart'), false, [], none)).toBe(

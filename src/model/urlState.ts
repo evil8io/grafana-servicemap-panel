@@ -13,8 +13,10 @@ export const defaultView = (o: ServiceMapOptions, job = ''): View => ({
   search: '',
   searchOnly: false,
   onlyErrors: false,
+  causes: o.causes ?? 'focus',
+  causeLabels: o.causeLabels ?? true,
   groups: NO_GROUPS,
-  ...(job ? { focus: { job, steps: o.focusSteps ?? 1 } } : {}),
+  ...(job ? { focus: { job, steps: o.focusSteps ?? 0 } } : {}),
 });
 
 /** Only the values that differ from the panel options are in the URL. */
@@ -68,6 +70,12 @@ export function fromParam(param: unknown, defaults: View): View {
   view.mode = raw.mode === 'list' ? 'list' : 'map';
   view.searchOnly = raw.searchOnly === true;
   view.onlyErrors = raw.onlyErrors === true;
+  if (['focus', 'all', 'off'].includes(raw.causes)) {
+    view.causes = raw.causes;
+  }
+  if (typeof raw.causeLabels === 'boolean') {
+    view.causeLabels = raw.causeLabels;
+  }
   if (raw.groups && typeof raw.groups === 'object') {
     view.groups = {
       ...(typeof raw.groups.all === 'boolean' ? { all: raw.groups.all } : {}),
@@ -77,11 +85,15 @@ export function fromParam(param: unknown, defaults: View): View {
   }
   if (raw.focus === null) {
     view.focus = null;
-  } else if (isText(raw.focus?.id) || isText(raw.focus?.job)) {
+  } else if (isText(raw.focus?.id) || isText(raw.focus?.job) || isPaths([raw.focus?.group])) {
     const steps = Number(raw.focus.steps);
     view.focus = {
-      ...(isText(raw.focus.id) ? { id: raw.focus.id } : { job: raw.focus.job }),
-      steps: Number.isInteger(steps) && steps >= 0 && steps <= 5 ? steps : 1,
+      ...(isText(raw.focus.id)
+        ? { id: raw.focus.id }
+        : isText(raw.focus.job)
+          ? { job: raw.focus.job }
+          : { group: raw.focus.group }),
+      steps: Number.isInteger(steps) && steps >= 0 && steps <= 5 ? steps : 0,
       ...(['callers', 'callees'].includes(raw.focus.direction) ? { direction: raw.focus.direction } : {}),
       ...(raw.focus.namespace === true ? { namespace: true } : {}),
       ...(raw.focus.mixed === true ? { mixed: true } : {}),

@@ -63,6 +63,7 @@ interface Props {
   /** The services in the focus. */
   focused: string[];
   logos: Logos;
+  causeLabels: boolean;
   /** The text about the number of services and the time of the values. */
   status: React.ReactNode;
   /** The name of a service in the focus that is not on the map. */
@@ -92,6 +93,7 @@ export function MapView(props: Props) {
     anchor,
     focused,
     logos,
+    causeLabels,
     status,
     missing,
     onReset,
@@ -376,6 +378,7 @@ export function MapView(props: Props) {
         const data: CardProps = {
           card,
           logo: logos.get(card.id),
+          causeLabel: causeLabels,
           limits,
           focused: card.ids.some((x) => inFocus.has(x)),
           dim: hoveredCard ? !near.has(card.id) : !!wanted && !wanted.has(card.id),
@@ -385,7 +388,7 @@ export function MapView(props: Props) {
         return { ...common(card.id), type: 'card', data, zIndex: 10, handles: HANDLES };
       });
     return [...planes, ...cards];
-  }, [placed, hoveredCard, hits, searchOnly, selectedCard, focused, logos, limits, onToggle]);
+  }, [placed, hoveredCard, hits, searchOnly, selectedCard, focused, logos, causeLabels, limits, onToggle]);
 
   const edges = useMemo<Edge[]>(() => {
     if (!placed) {

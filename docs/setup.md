@@ -199,7 +199,7 @@ The map and the list read only metrics. The load depends on the number of relati
 
 Searches in traces and logs can read much data in a system with many requests:
 
-- The panel searches traces only when you open the details of a service or a relation, or focus on a service.
-- It searches for error messages and slow calls by itself only if the metrics show errors or a slowdown. For a healthy service, click the button in the side panel.
+- The panel searches traces only when you open the details of a service or a relation, or focus on services.
+- It searches for error messages and slow calls by itself only if the metrics show errors or a slowdown. For a healthy service, open "Errors" or "Slowest operations" in the side panel.
 - A search covers the last 15 minutes of the time range. Click "Search the complete time range" for more.
 - The panel keeps the result of a search for 5 minutes.

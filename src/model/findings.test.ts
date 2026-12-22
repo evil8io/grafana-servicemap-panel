@@ -10,7 +10,7 @@ const series = (values: Array<number | null>): Series => ({
   times: values.map((_, i) => i * MINUTE),
   values,
 });
-const stats = (rate: number, failed: number, p95: number) => ({ rate, failed, p95, long: false });
+const stats = (rate: number, failed: number, p95: number | null) => ({ rate, failed, p95, long: false });
 const service = (now: ReturnType<typeof stats>, change: Partial<Service['change']>) =>
   ({
     id: 'cart',
@@ -167,5 +167,7 @@ describe('slow operations', () => {
   it('uses the earlier latency as the limit', () => {
     expect(slowLimit(service(stats(1, 0, 4), { slower: 4, earlier: stats(1, 0, 1) }), limits)).toBe(1.5);
     expect(slowLimit(service(stats(1, 0, 4), {}), limits)).toBe(4);
+    const quiet = { ...service(stats(0, 0, null), {}), average: stats(1, 0, 2) };
+    expect(slowLimit(quiet, limits)).toBe(2);
   });
 });

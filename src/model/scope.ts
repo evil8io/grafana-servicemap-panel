@@ -1,5 +1,5 @@
-import { Call, Filter, FocusDirection, Marks, Origin, Service, ServiceGraph } from '../types';
-import { hasProblem, Limits } from './graph';
+import { Call, Filter, Focus, FocusDirection, Group, Marks, Origin, Service, ServiceGraph } from '../types';
+import { hasProblem, Limits, members, samePath, titlesOf } from './graph';
 import { isAddress } from './hosts';
 import { jobOf } from './links';
 
@@ -34,23 +34,92 @@ export function servicesOfJob(graph: ServiceGraph, job: string): Service[] {
   return own.length ? own : all.filter((s) => s.kind !== 'service' && s.kind !== 'client' && s.name === name);
 }
 
-/** The choices for the focus: all services, or one service of each namespace. The current service is always a choice. */
-export function focusChoices(graph: ServiceGraph, namespaces: boolean, center?: Service) {
-  const groupsOf = (s: Service) => s.path.map((id) => graph.groups.get(id)!);
-  const choices = new Map<string, { value: string; label: string; description?: string }>();
-  [...(center ? [center] : []), ...graph.services.values()].forEach((s) => {
-    const groups = groupsOf(s);
-    if (!namespaces) {
-      choices.set(s.id, { value: s.id, label: s.name, description: groups.map((g) => g.title).join(' / ') });
-      return;
-    }
-    const outer = groups.filter((g) => g.label !== 'service_namespace').map((g) => g.title);
-    const key = JSON.stringify([s.namespace, outer]);
-    if (s.namespace && !choices.has(key)) {
-      choices.set(key, { value: s.id, label: s.namespace, description: outer.join(' / ') });
+export interface FocusTarget {
+  /** The services in the focus. */
+  ids: string[];
+  /** The service in the focus, or the service of the namespace in the focus. */
+  center?: Service;
+  group?: Group;
+}
+
+export function focusTarget(graph: ServiceGraph, focus: Focus): FocusTarget {
+  if (focus.group) {
+    const group = [...graph.groups.values()].find((g) => samePath(titlesOf(graph, g.id), focus.group!));
+    return { ids: group ? members(graph, group.id) : [], group };
+  }
+  // The same service can run in more than one cluster.
+  const own = focus.id === undefined ? servicesOfJob(graph, focus.job ?? '') : [graph.services.get(focus.id)];
+  const services = own.filter((s) => s !== undefined);
+  const center = services[0];
+  return { ids: center && focus.namespace ? inNamespace(graph, center) : services.map((s) => s.id), center };
+}
+
+export interface FocusChoice {
+  /** The part of the focus that this choice replaces, as JSON. */
+  value: string;
+  label: string;
+  description?: string;
+  /** The label of the groups. It is undefined for a service. */
+  groupLabel?: string;
+}
+const choiceOf = (part: Pick<Focus, 'id' | 'group' | 'namespace'>) => JSON.stringify(part);
+
+const namespaceGroup = (graph: ServiceGraph, s: Service) =>
+  s.path.find((id) => graph.groups.get(id)!.label === 'service_namespace');
+
+/** The value of the choice for the services in the focus. */
+export function choiceOfTarget(graph: ServiceGraph, focus: Focus, { center, group }: FocusTarget) {
+  const own = group?.id ?? (center && focus.namespace ? namespaceGroup(graph, center) : undefined);
+  if (own) {
+    return choiceOf({ group: titlesOf(graph, own) });
+  }
+  return center && choiceOf({ id: center.id, ...(focus.namespace ? { namespace: true } : {}) });
+}
+
+/**
+ * The choices for the focus: the groups of each label from the outer group to the inner group, the namespaces that are
+ * not a group, and the services. The namespace in the focus keeps the service that the user selected.
+ */
+export function focusChoices(graph: ServiceGraph, center?: Service): FocusChoice[] {
+  const titles = (s: Service) => s.path.map((id) => graph.groups.get(id)!.title);
+  const services = [...graph.services.values()];
+  const groups = [...graph.groups.values()]
+    .filter((g) => g.label && members(graph, g.id).length)
+    .sort((a, b) => a.depth - b.depth)
+    .map((g) => ({
+      value: choiceOf({ group: titlesOf(graph, g.id) }),
+      label: g.title,
+      description: titlesOf(graph, g.id).slice(0, -1).join(' / '),
+      groupLabel: g.label,
+    }));
+  const namespaces = new Map<string, FocusChoice>();
+  [...(center ? [center] : []), ...services].forEach((s) => {
+    const key = JSON.stringify([s.namespace, s.path]);
+    if (s.namespace && !namespaceGroup(graph, s) && !namespaces.has(key)) {
+      namespaces.set(key, {
+        value: choiceOf({ id: s.id, namespace: true }),
+        label: s.namespace,
+        description: titles(s).join(' / '),
+        groupLabel: 'service_namespace',
+      });
     }
   });
-  return [...choices.values()].sort((a, b) => a.label.localeCompare(b.label));
+  const own = services.map((s) => ({
+    value: choiceOf({ id: s.id }),
+    label: s.name,
+    description: titles(s).join(' / '),
+  }));
+  const all: FocusChoice[] = [...groups, ...namespaces.values()];
+  const labels = [...new Set(all.map((c) => c.groupLabel))];
+  const sorted = (list: FocusChoice[]) =>
+    list.sort((a, b) => a.label.localeCompare(b.label) || (a.description ?? '').localeCompare(b.description ?? ''));
+  return [...labels.flatMap((label) => sorted(all.filter((c) => c.groupLabel === label))), ...sorted(own)];
+}
+
+/** The labels of a group and its outer groups. */
+export function labelsOf(graph: ServiceGraph, group: Group): Record<string, string> {
+  const outer = group.parent ? labelsOf(graph, graph.groups.get(group.parent)!) : {};
+  return { ...outer, [group.label]: group.title };
 }
 
 /** The services with their callers and their callers, and their callees and their callees. 0 steps do not have a limit. */
