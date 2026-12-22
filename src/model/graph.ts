@@ -15,6 +15,7 @@ import {
   VisibleGraph,
 } from '../types';
 import { findHost, KnownHosts } from './hosts';
+import { columnsOf, onlyOuterGroups, withoutRelations } from './placement';
 
 export type Row = Record<string, string | number | null | undefined>;
 export interface Tables {
@@ -85,12 +86,12 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
   const services = new Map<string, Service>();
   const groups = new Map<string, Group>();
 
-  const addGroups = (path: Array<{ label: string; value: string }>) => {
+  const addGroups = (path: Array<{ label: string; value: string; kind?: Kind }>) => {
     let parent: string | null = null;
-    return path.map(({ label, value }, depth) => {
+    return path.map(({ label, value, kind }, depth) => {
       const id: string = JSON.stringify([parent, label, value]);
       if (!groups.has(id)) {
-        groups.set(id, { id, title: value, label, depth, parent, groups: [], services: [] });
+        groups.set(id, { id, title: value, label, kind, depth, parent, groups: [], services: [] });
         if (parent) {
           groups.get(parent)!.groups.push(id);
         }
@@ -179,7 +180,7 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     const d = describe(row, side);
     const title = KIND_GROUP[d.kind];
     const own = d.labels.filter((l) => l.value);
-    const path = title && !own.length ? [{ label: '', value: title }] : own;
+    const path = title && !own.length ? [{ label: '', value: title, kind: d.kind }] : own;
     const id = JSON.stringify([
       ...path.map((p) => [p.label, p.value]),
       path.some((p) => p.label === 'service_namespace') ? '' : d.namespace,
@@ -661,6 +662,11 @@ export const titlesOf = (graph: ServiceGraph, id: string): string[] => {
   const g = graph.groups.get(id)!;
   return [...(g.parent ? titlesOf(graph, g.parent) : []), g.title];
 };
+/** The groups from the outer group to the group itself. */
+const pathOf = (graph: ServiceGraph, id: string): string[] => {
+  const { parent } = graph.groups.get(id)!;
+  return [...(parent ? pathOf(graph, parent) : []), id];
+};
 export const samePath = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 export function groupStates(graph: ServiceGraph, state: GroupState): Map<string, boolean> {
@@ -694,6 +700,15 @@ export function members(graph: ServiceGraph, id: string): string[] {
   return [...group.services, ...group.groups.flatMap((g) => members(graph, g))];
 }
 
+/** The card or the box that shows a group. A group with one service does not have a box, so the service shows it. */
+export function shownAs(graph: ServiceGraph, visible: VisibleGraph, group: string): string | undefined {
+  if (visible.open.has(group) || visible.cards.has(group)) {
+    return group;
+  }
+  const ids = graph.groups.has(group) ? members(graph, group) : [];
+  return ids.length === 1 && visible.cards.has(ids[0]) ? ids[0] : undefined;
+}
+
 /** The depth from which the groups are closed. Infinity keeps all groups open. */
 function closedDepth(graph: ServiceGraph, collapseAbove: number): number {
   if (graph.services.size <= collapseAbove) {
@@ -723,18 +738,28 @@ export function buildVisibleGraph(
   marks: Map<string, Marks> = new Map()
 ): VisibleGraph {
   const closedFrom = closedDepth(graph, collapseAbove);
+  // On a large map, the outer groups start closed. The user can close such a group again only when it has a box.
+  const onlyOuter = onlyOuterGroups(graph).filter((id) => graph.groups.get(id)!.depth < closedFrom);
   const cards = new Map<string, CardData>();
   const cardOf = new Map<string, string>();
   const open = new Map<string, number>();
 
   // The search also finds the names of the groups.
   const titles = (s: Service) => s.path.map((id) => graph.groups.get(id)!.title);
+  const placeOf = (path: string[], parent: string, name: string) =>
+    path
+      .slice(path.indexOf(parent) + 1)
+      .filter((id) => !onlyOuter.includes(id))
+      .map((id) => graph.groups.get(id)!.title)
+      .filter((title) => title !== name)
+      .join(' / ');
   const addCard = (id: string, parent: string) => {
     const s = graph.services.get(id)!;
     cards.set(id, {
       ...s,
       title: s.name,
       subtitle: s.namespace,
+      place: placeOf(s.path, parent, s.name),
       parent,
       size: 1,
       failing: 0,
@@ -747,17 +772,21 @@ export function buildVisibleGraph(
     });
     cardOf.set(id, id);
   };
-  const visit = (group: Group) => {
+  const visit = (group: Group, parent: string) => {
     const ids = members(graph, group.id);
-    if (!ids.length) {
+    if (ids.length < 2) {
+      ids.forEach((id) => addCard(id, parent));
       return;
     }
     const innermost = !group.groups.length && closedFrom !== Infinity;
-    const isOpen = ids.length === 1 || (state.get(group.id) ?? !(innermost || group.depth >= closedFrom));
+    const isOpen = state.get(group.id) ?? !(innermost || group.depth >= closedFrom);
     if (isOpen) {
-      open.set(group.id, ids.length);
-      group.services.forEach((id) => addCard(id, group.id));
-      group.groups.forEach((g) => visit(graph.groups.get(g)!));
+      const box = onlyOuter.includes(group.id) ? parent : group.id;
+      if (box) {
+        open.set(box, ids.length);
+      }
+      group.services.forEach((id) => addCard(id, box));
+      group.groups.forEach((g) => visit(graph.groups.get(g)!, box));
       return;
     }
     const all = ids.map((id) => graph.services.get(id)!);
@@ -768,8 +797,10 @@ export function buildVisibleGraph(
       id: group.id,
       title: group.title,
       subtitle: group.label,
+      place: '',
       kind: 'group',
-      parent: group.parent ?? '',
+      groupKind: all.every((s) => s.kind === all[0].kind) ? all[0].kind : 'service',
+      parent,
       rate: entry || null,
       failed: 0,
       p95: null,
@@ -783,7 +814,8 @@ export function buildVisibleGraph(
         origin: origins.sort((a, b) => (a.rank ?? 1) - (b.rank ?? 1))[0],
         events: own.flatMap((m) => m.events ?? []).sort((a, b) => a.time - b.time),
         alerts: own.flatMap((m) => m.alerts ?? []),
-        entry: entry || undefined,
+        // Clients without calls in the last minutes still call the group.
+        entry: own.some((m) => m.entry !== undefined) ? entry : undefined,
         context: own.length === ids.length && own.every((m) => m.context),
       },
       words: (!group.label && KIND_WORDS[all[0].kind]) || 'services',
@@ -792,7 +824,7 @@ export function buildVisibleGraph(
     });
     ids.forEach((id) => cardOf.set(id, group.id));
   };
-  [...graph.groups.values()].filter((g) => !g.parent).forEach(visit);
+  [...graph.groups.values()].filter((g) => !g.parent).forEach((g) => visit(g, ''));
   graph.services.forEach((s) => !s.path.length && addCard(s.id, ''));
 
   const edges = new Map<string, EdgeData>();
@@ -845,5 +877,18 @@ export function buildVisibleGraph(
       source.out += e.rate ?? 0;
     }
   });
-  return { cards, edges: [...edges.values()], open };
+  const drawn = { cards, edges: [...edges.values()], open };
+  const loose = withoutRelations(graph, drawn);
+  loose.forEach((id) => {
+    const card = cards.get(id);
+    if (card) {
+      card.parent = '';
+      card.place = placeOf(
+        card.kind === 'group' ? pathOf(graph, id).slice(0, -1) : graph.services.get(id)!.path,
+        '',
+        card.title
+      );
+    }
+  });
+  return { ...drawn, onlyOuter, loose, ...columnsOf(graph, drawn) };
 }

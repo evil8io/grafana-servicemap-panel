@@ -19,6 +19,19 @@ You can change the limits in the panel options. The question mark on the map ope
 
 Logos show the programming language of a service, the type of a database, or the cloud provider of a cluster. They need `telemetry.sdk.language` and `cloud.provider` in `target_info`, and `db.system.name` in the span metrics. You can turn them off in the panel options.
 
+## Positions
+
+Calls go from left to right, or from top to bottom. You can change the direction under "View".
+
+- Databases and external hosts are in the last column. A database in the open group of its namespace stays in this group.
+- An entry point, for example a gateway, is in the first column. Clients without traces are in their own column before it.
+- With several outer groups, for example two clusters, a service in an outer group stays in the box of that group. Its first or last column is then the first or last column of the box, not of the map.
+- A group with one service does not have a box. The card shows the name of the group below the name of the service.
+- If one outer group contains the complete map, for example the only cluster, the map does not draw a box for it. The side panel shows its name. The same applies to several levels, for example one environment with one cluster. On a very large map, such a group starts closed. Then it has a box, so that you can close it again.
+- Services and groups without a line to another card are below the map, under "No relations on the map". A service in an open group stays in its group if another service of the group has a line. An open outer group moves there only if none of its services has a line.
+
+The metrics do not show which service is an entry point, so the panel uses a rule. An entry point gets calls from clients without traces, it calls at least three services or groups, and it calls at least twice as many as call it. If one entry point calls another, only the caller is in the first column. If two entry points call each other, only the one that calls more services is in the first column. With an equal number, neither of them is.
+
 ## Now, average, and before
 
 Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over. In a time range of more than an hour, the average is from the last hour.

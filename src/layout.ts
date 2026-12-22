@@ -1,7 +1,14 @@
 import ELK, { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import { Box, Direction, Layout, ServiceGraph, VisibleGraph } from './types';
+import { GAP, Grid, gridOf, gridWidth, Item } from './model/placement';
+import { Box, CardData, Direction, Layout, ServiceGraph, VisibleGraph } from './types';
 
 export const CARD = { w: 212, h: 48 };
+/** The height of the line with the group of the card. */
+const PLACE = 16;
+const PADDING = { top: 40, side: 12 };
+/** The ID of the title above the cards without a line. */
+export const LOOSE = 'loose';
+const LOOSE_TITLE = 40;
 const worker = new URL('elkjs/lib/elk-worker.min.js', import.meta.url).toString();
 const OPTIONS = {
   'elk.algorithm': 'layered',
@@ -11,7 +18,7 @@ const OPTIONS = {
   'elk.json.edgeCoords': 'ROOT',
   'elk.layered.nodePlacement.strategy': 'LINEAR_SEGMENTS',
   'elk.layered.considerModelOrder.strategy': 'PREFER_NODES',
-  'elk.spacing.nodeNode': '20',
+  'elk.spacing.nodeNode': `${GAP}`,
   'elk.spacing.edgeNode': '12',
   'elk.spacing.edgeEdge': '7',
   'elk.layered.spacing.nodeNodeBetweenLayers': '26',
@@ -25,6 +32,7 @@ export const layoutKey = (visible: VisibleGraph, direction: Direction) =>
     [...visible.cards.keys()].sort(),
     [...visible.open.keys()].sort(),
     visible.edges.map((e) => e.id).sort(),
+    [...visible.first].sort(),
   ]);
 
 /** A large map needs seconds for one layout, so it does not try both directions. */
@@ -104,26 +112,56 @@ async function layout(
   visible: VisibleGraph,
   direction: 'LR' | 'TB'
 ): Promise<Layout> {
+  const loose = new Set(visible.loose);
+  const column = new Map([
+    // elk moves the caller of a card in the first column to a later column, except with a separate column.
+    ...visible.clients.map((id) => [id, 'FIRST_SEPARATE']),
+    ...visible.first.map((id) => [id, 'FIRST']),
+    ...visible.last.map((id) => [id, 'LAST']),
+  ] as Array<[string, string]>);
+  const constraint = (id: string) => ({ 'elk.layered.layering.layerConstraint': column.get(id) ?? 'NONE' });
+  // elk applies the column of a card only in the box around the card, so the box of an inner group has the same column.
+  visible.cards.forEach((c) => {
+    if (column.has(c.id) && visible.open.has(c.parent) && !graph.groups.get(c.parent)!.groups.length) {
+      column.set(c.parent, column.get(c.id)!);
+    }
+  });
+  /** The group with a box around the card or the group. */
+  const boxed = (id: string) => {
+    const parent = visible.cards.get(id)?.parent ?? graph.groups.get(id)!.parent;
+    return parent && visible.open.has(parent) ? parent : '';
+  };
   const children = (parent: string): ElkNode[] => {
     const cards = [...visible.cards.values()]
-      .filter((c) => c.parent === parent)
-      .map((c) => ({ id: c.id, title: c.title, width: CARD.w, height: CARD.h }));
+      .filter((c) => c.parent === parent && !loose.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        width: CARD.w,
+        height: heightOf(c),
+        layoutOptions: constraint(c.id),
+      }));
     const planes = [...visible.open.keys()]
       .map((id) => graph.groups.get(id)!)
-      .filter((g) => (g.parent ?? '') === parent)
+      .filter((g) => !loose.has(g.id) && boxed(g.id) === parent)
       .map((g) => ({
         id: g.id,
         title: g.title,
-        layoutOptions: { 'elk.padding': '[top=40,left=12,bottom=12,right=12]' },
+        layoutOptions: {
+          ...constraint(g.id),
+          'elk.padding': `[top=${PADDING.top},left=${PADDING.side},bottom=${PADDING.side},right=${PADDING.side}]`,
+        },
         children: children(g.id),
       }));
     return [...cards, ...planes].sort((a, b) => a.title.localeCompare(b.title));
   };
+  const inGrid = (id: string): boolean => loose.has(id) || (boxed(id) !== '' && inGrid(boxed(id)));
   const result = await elk.layout({
     id: 'root',
     layoutOptions: { ...OPTIONS, 'elk.direction': direction === 'LR' ? 'RIGHT' : 'DOWN' },
     children: children(''),
     edges: visible.edges
+      .filter((e) => !inGrid(e.source))
       .map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] }))
       .sort((a, b) => a.id.localeCompare(b.id)),
   });
@@ -144,5 +182,60 @@ async function layout(
       );
     }
   });
+  if (loose.size) {
+    addGrid(graph, visible, boxes, routes);
+  }
   return { key: layoutKey(visible, direction), boxes, routes };
+}
+
+const heightOf = (card: CardData) => CARD.h + (card.place ? PLACE : 0);
+
+/** Puts the cards and the groups without a line below the map. */
+function addGrid(graph: ServiceGraph, visible: VisibleGraph, boxes: Map<string, Box>, routes: Layout['routes']) {
+  const placed = [...boxes.values()];
+  const points = [...routes.values()].flat();
+  const right = [...placed.map((b) => b.x + b.w), ...points.map((p) => p[0])].reduce((a, b) => Math.max(a, b), 0);
+  const bottom = [...placed.map((b) => b.y + b.h), ...points.map((p) => p[1])].reduce((a, b) => Math.max(a, b), 0);
+  const left = placed.map((b) => b.x).reduce((a, b) => Math.min(a, b), placed.length ? Infinity : 0);
+  const inside = new Map<string, Grid>();
+  const itemOf = (id: string): Item => {
+    const card = visible.cards.get(id);
+    if (card) {
+      return { id, w: CARD.w, h: heightOf(card) };
+    }
+    const items = [
+      ...[...visible.cards.values()].filter((c) => c.parent === id).map((c) => c.id),
+      ...graph.groups.get(id)!.groups.filter((g) => visible.open.has(g)),
+    ].map(itemOf);
+    const grid = gridOf(items, gridWidth(items));
+    inside.set(id, grid);
+    return { id, w: grid.w + 2 * PADDING.side, h: grid.h + PADDING.top + PADDING.side };
+  };
+  const items = visible.loose.map(itemOf);
+  const grid = gridOf(items, Math.max(right - left, gridWidth(items)));
+  const top = placed.length ? bottom + 2 * GAP : 0;
+  boxes.set(LOOSE, { x: left, y: top, w: grid.w, h: LOOSE_TITLE });
+  const add = (from: Grid, x: number, y: number) =>
+    from.boxes.forEach((b, id) => {
+      const box = { ...b, x: b.x + x, y: b.y + y };
+      boxes.set(id, box);
+      const own = inside.get(id);
+      if (own) {
+        add(own, box.x + PADDING.side, box.y + PADDING.top);
+      }
+    });
+  add(grid, left, top + LOOSE_TITLE);
+  // A service without a relation can still call itself.
+  visible.edges
+    .filter((e) => e.source === e.target && !routes.has(e.id))
+    .forEach((e) => {
+      const { x, y, w } = boxes.get(e.source)!;
+      const [from, to] = [x + w / 3, x + (2 * w) / 3];
+      routes.set(e.id, [
+        [from, y],
+        [from, y - GAP / 2],
+        [to, y - GAP / 2],
+        [to, y],
+      ]);
+    });
 }

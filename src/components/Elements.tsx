@@ -30,7 +30,7 @@ export const ICONS: Record<CardData['kind'], IconName> = {
 
 /** Below this zoom, a card shows only its name, in a larger size. */
 export const FAR_ZOOM = 0.7;
-const isFar = (s: ViewportStore) => s.transform[2] < FAR_ZOOM;
+export const isFar = (s: ViewportStore) => s.transform[2] < FAR_ZOOM;
 
 /** A long name loses its middle, because the end often shows the difference between two names. */
 export function MiddleText({ text }: { text: string }) {
@@ -105,8 +105,15 @@ export const Card = memo(function Card({ data }: NodeProps) {
     origin ? originText(origin, group) : '',
   ].filter(Boolean);
   const label = group
-    ? [`Open ${card.title}`, left, ...problems]
-    : [card.title, left, `errors ${shareText(card)}`, slow ? `${slowerText(card.change)} slower` : '', ...problems];
+    ? [`Open ${card.title}`, card.place, left, ...problems]
+    : [
+        card.title,
+        card.place,
+        left,
+        `errors ${shareText(card)}`,
+        slow ? `${slowerText(card.change)} slower` : '',
+        ...problems,
+      ];
   const icon = PROBLEM_ICON[card.level];
   return (
     <button
@@ -143,7 +150,10 @@ export const Card = memo(function Card({ data }: NodeProps) {
         </span>
       )}
       {far ? (
-        <span className={s.far}>{card.title}</span>
+        <span className={s.farText}>
+          <span className={s.far}>{card.title}</span>
+          {card.place && <span className={cx(s.place, s.placeFar)}>{card.place}</span>}
+        </span>
       ) : (
         <span className={s.text}>
           <span className={s.title}>
@@ -153,6 +163,11 @@ export const Card = memo(function Card({ data }: NodeProps) {
               <Badges card={card} far={false} />
             </span>
           </span>
+          {card.place && (
+            <span className={s.place}>
+              <MiddleText text={card.place} />
+            </span>
+          )}
           <span className={s.values}>
             <span className={s.left}>
               {left}
@@ -396,9 +411,17 @@ const styles = (theme: GrafanaTheme2) => ({
     color: '#fff',
   }),
   originFar: css({ top: -22, fontSize: 18, lineHeight: '26px' }),
+  place: css({
+    display: 'flex',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    fontSize: 12,
+    color: theme.colors.text.secondary,
+  }),
+  placeFar: css({ display: 'block', fontSize: 15, lineHeight: '18px' }),
+  farText: css({ flex: 1, minWidth: 0 }),
   far: css({
-    flex: 1,
-    minWidth: 0,
     display: '-webkit-box',
     WebkitBoxOrient: 'vertical',
     WebkitLineClamp: 2,
