@@ -130,7 +130,13 @@ describe('withUsualMessages', () => {
     };
     const active = build([broker, row('api', 'worker', 5, messages)]);
     expect(stopped(active, series('worker', [5, 5, 5, 5]), incomplete([0, 1, 0, 0]))).toEqual([]);
-    expect(stopped(now, series('worker', [5, 5, 0, 0]), incomplete([0, 1, 0, 0]))).toContain('worker');
+    expect(stopped(now, series('worker', [5, 5, 0, 0]), incomplete([0, 1, 0, 0]))).toEqual(['worker']);
+    // A consumer of another producer is another service.
+    const blog = { client_service_namespace: 'blog', server_service_namespace: 'blog' };
+    const other = build([broker, row('posts', 'worker', 5, { ...messages, ...blog })]);
+    const posts = series('worker', [5, 5, 5, 5]);
+    const another = { ...posts, labels: { ...posts.labels, client: 'posts', ...blog } };
+    expect(stopped(other, incomplete([5, 5, 0, 0]), another)).toEqual(['worker']);
   });
 
   it('does not mark a consumer with a replacement', () => {

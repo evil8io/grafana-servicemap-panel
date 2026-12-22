@@ -309,11 +309,16 @@ export function useServiceMap(
       const matchers = selectors(loaded.names, filters, filter);
       const producers = producersOf(loaded.spans, loaded.spanNames, options.peerAttributes ?? [], filters, filter);
       const metadata: Metadata = { ...loaded, filter: matchers, producers };
-      const load = async (window: Window) => {
-        const { tables, notice } = await loadTables(source, range, groupBy, matchers, window, metadata);
-        const graph = buildServiceGraph(tables, groupBy, await loadHosts(source, range, tables.total, groupBy));
+      const complete = loadTables(source, range, groupBy, matchers, { range: `${seconds}s` }, metadata);
+      const load = async (window?: Window) => {
+        const [{ tables, notice }, all] = await Promise.all([
+          window ? loadTables(source, range, groupBy, matchers, window, metadata) : complete,
+          complete,
+        ]);
+        const hosts = await loadHosts(source, range, tables.total, groupBy);
+        const graph = buildServiceGraph(tables, groupBy, hosts, all.tables.total);
         const { spans, spanNames } = loaded;
-        const exprs = spans && requestQueries(graph, spans, spanNames, window);
+        const exprs = spans && requestQueries(graph, spans, spanNames, window ?? { range: `${seconds}s` });
         const rows = exprs && (await query(source, range, exprs).catch(() => undefined));
         return {
           graph: rows ? withRequests(graph, spanNames, toRows(rows.requests), toRows(rows.failedRequests)) : graph,
@@ -342,7 +347,7 @@ export function useServiceMap(
         off: [],
       };
       const [a, recent, ...earlier] = await Promise.all([
-        load({ range: `${seconds}s` }),
+        load(),
         last ? load({ range: `${last}s` }).catch(() => undefined) : undefined,
         ...fixed[compare].map(before),
       ]);

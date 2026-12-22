@@ -307,6 +307,34 @@ describe('buildServiceGraph', () => {
     expect(found[0].identities.map((i) => i.labels.service_namespace)).toEqual(['shop', '']);
   });
 
+  it('adds the calls without a namespace to the same service in each period', () => {
+    const loose = row('shop/web', 'shop/api', 5, { server_service_namespace: '' });
+    const average = [row('shop/web', 'shop/api', 10), row('shop/web', 'test/api', 1), loose];
+    const rates = (total: Row[]) =>
+      [...buildServiceGraph(tables(total), ['cluster', 'service_namespace'], [], average).services.values()]
+        .filter((s) => s.name === 'api')
+        .map((s) => [s.namespace, s.rate]);
+    expect(rates([average[0], loose])).toEqual([
+      ['shop', 10],
+      ['', 5],
+    ]);
+    const plain = { client_cluster: '', server_cluster: '', client_service_namespace: '' };
+    const graph = buildServiceGraph(tables([row('shop/web', 'shop/api', 2), { ...loose, ...plain }]), [
+      'service_namespace',
+    ]);
+    expect([...graph.services.values()].map((s) => [s.name, s.namespace, s.rate])).toEqual([
+      ['web', 'shop', null],
+      ['api', 'shop', 7],
+    ]);
+  });
+
+  it('keeps a service with only long calls when a part of its calls is without a namespace', () => {
+    const loose = { server_service_namespace: '' };
+    const total = [row('shop/web', 'shop/api', 5), row('shop/web', 'shop/api', 0.1, loose)];
+    const serviceP95 = [row('shop/web', 'shop/api', 0.01, loose), row('shop/web', 'shop/api', NaN)];
+    expect(named(build(total, { serviceP95 }), 'api')).toMatchObject({ p95: null, long: true });
+  });
+
   it('shows an unnamed database for each namespace', () => {
     const database = { connection_type: 'database' };
     const graph = build([

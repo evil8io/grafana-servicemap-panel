@@ -51,7 +51,7 @@ export function withUsualMessages(
     const own = receiverOf(x);
     return consumers.some((y) => {
       const { name, labels } = receiverOf(y);
-      return isActive(y) && name === own.name && isPartOf(own.labels, labels);
+      return y.call.source === x.call.source && name === own.name && isPartOf(own.labels, labels);
     });
   };
   const stopped = consumers.filter(
