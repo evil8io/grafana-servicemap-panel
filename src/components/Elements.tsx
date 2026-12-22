@@ -148,7 +148,7 @@ export const Card = memo(function Card({ data }: NodeProps) {
         <span className={s.logo} style={{ color: focused ? theme.colors.primary.text : theme.colors.text.secondary }}>
           <Logo
             name={focused ? undefined : logo}
-            icon={focused ? 'crosshair' : ICONS[card.kind]}
+            icon={focused ? 'crosshair' : ICONS[card.calledAsDatabase ? 'database' : card.kind]}
             size={logo && !focused ? 20 : 16}
           />
         </span>

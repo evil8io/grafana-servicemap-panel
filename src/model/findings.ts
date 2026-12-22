@@ -63,8 +63,8 @@ const perSecond = (x: number) => (x < 0.01 ? '<0.01' : x.toFixed(x < 1 ? 2 : 1))
 const MAX_NAMES = 3;
 
 /**
- * A callee can answer with an error and be healthy, for example with HTTP 409. The service then reports an error, but it
- * is not the cause.
+ * A callee can answer with an error and be healthy, for example with HTTP 409. The service then reports an error, but the
+ * cause is not in the code of the service.
  */
 function errorsOfCallees(service: Service, graph: ServiceGraph): string | undefined {
   const failing = graph.calls

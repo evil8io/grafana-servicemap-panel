@@ -10,6 +10,7 @@ jest.mock('elkjs/lib/elk-api', () => {
     default: class {
       private elk = new Bundled();
       layout = (graph: unknown) => this.elk.layout(graph);
+      terminateWorker() {}
     },
   };
 });
@@ -59,6 +60,13 @@ describe('automatic direction', () => {
     expect(await run(chain('a', 'b'), 'other', false)).toBe('LR');
     expect(await run(wide, 'other')).toBe('TB');
     expect(await run(chain('a', 'b'), 'other', false)).toBe('TB');
+  });
+
+  it('calculates the layout again when a search ends during the calculation', async () => {
+    const searching = run(chain('a', 'b'), 'new', false).catch(() => undefined);
+    expect(await run(chain('a', 'b'), 'new')).toBe('LR');
+    await searching;
+    expect(await run(chain('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'), 'new')).toBe('LR');
   });
 });
 

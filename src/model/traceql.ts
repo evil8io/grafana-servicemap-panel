@@ -1,7 +1,7 @@
 import { Service } from '../types';
 import { COMPARED_VALUES } from './compare';
 import { Exception, VARIABLE_TEXT } from './exceptions';
-import { measuredByCaller, measuredByCallers } from './graph';
+import { relationMeasuredByCaller, measuredByCallers } from './graph';
 import { onSide } from './promql';
 
 const quote = (value: string) => JSON.stringify(value);
@@ -100,7 +100,7 @@ export function relationQuery(
   if (!sendsSpans(source)) {
     return root;
   }
-  if (measuredByCaller(source, target, proxy)) {
+  if (relationMeasuredByCaller(source, target, proxy)) {
     return spans([...own(source, attributes), CALLER, peer(target, peerAttributes), error]);
   }
   const relation = (caller: string, callee: string) =>
@@ -223,7 +223,7 @@ function calleeSpans(
   attributes: Attributes,
   proxy = false
 ): string {
-  if (!sendsSpans(source) || measuredByCaller(source, target, proxy)) {
+  if (!sendsSpans(source) || relationMeasuredByCaller(source, target, proxy)) {
     return relationQuery(source, target, false, peerAttributes, attributes, seconds);
   }
   // This operator returns only the spans of the callee.
@@ -257,7 +257,7 @@ export function relationExceptions(
   attributes: Attributes,
   proxy = false
 ): string {
-  if (measuredByCaller(source, target, proxy)) {
+  if (relationMeasuredByCaller(source, target, proxy)) {
     return sendsSpans(source)
       ? spans([...own(source, attributes), CALLER, peer(target, peerAttributes), FAILURE]) + FIELDS
       : '';

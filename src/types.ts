@@ -227,6 +227,7 @@ export interface CardData extends Stats {
   /** The groups of the card that do not have a box around it, for example "prod-eu / shop". */
   place: string;
   kind: Kind | 'group';
+  calledAsDatabase?: boolean;
   /** The kind of all services in a closed group. It is "service" for a group with more than one kind. */
   groupKind?: Kind;
   /** The group with a box around the card, or an empty text. */

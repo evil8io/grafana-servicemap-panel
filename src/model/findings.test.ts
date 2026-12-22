@@ -97,14 +97,17 @@ describe('findings', () => {
       callerP95: null,
       change: { isNew: false, errors: false, slower: 1, earlier: stats(1, 0, 0.01) },
     });
-    const lines = (...calls: Array<ReturnType<typeof caller>>) => {
+    const linesOf = (own: Service, ...calls: Array<ReturnType<typeof caller>>) => {
       const services = new Map(calls.map((c) => [c.source, { id: c.source, name: c.source } as Service]));
-      return findings(database, { ...graph, calls, services }, { origin: { kind: 'latency' } }, limits, {}, text).slice(
+      return findings(own, { ...graph, calls, services }, { origin: { kind: 'latency' } }, limits, {}, text).slice(
         0,
         2
       );
     };
+    const lines = (...calls: Array<ReturnType<typeof caller>>) => linesOf(database, ...calls);
+    const withSpans = { ...database, kind: 'service' as const, calledAsDatabase: true };
     const first = 'The callers of cart measured these values, not cart itself.';
+    expect(linesOf(withSpans, caller('a', 4))[0]).toBe(first);
     expect(lines(caller('a', 4), caller('b', 3))).toEqual([
       first,
       'All 2 callers see the problem, which points to cart.',
@@ -158,6 +161,17 @@ describe('findings', () => {
     expect(lines(0.15, 0, 0.5)).toEqual([
       'The calls to callee 2 and callee 0 also fail, 0.65 per second. This can explain most of the 1.0 errors per second here.',
     ]);
+    // A retry of the service itself is not a failed callee. Failed callees do not explain a slow service.
+    const loop = { ...stats(20, 1, 0.1), source: 'cart', target: 'cart', callerP95: null };
+    const own = new Map([['cart', failing]]);
+    expect(
+      findings(failing, { ...graph, calls: [loop], services: own }, { origin: { kind: 'errors' } }, limits, {}, text)
+    ).toEqual([here]);
+    const callee = { ...loop, target: 'stock' };
+    const two = new Map([...own, ['stock', { id: 'stock', name: 'stock' } as Service]]);
+    expect(
+      findings(failing, { ...graph, calls: [callee], services: two }, { origin: { kind: 'latency' } }, limits, {}, text)
+    ).toEqual(['The slowdown likely starts here, not in a service it calls.']);
     // Only the callers of the service see the errors.
     expect(linesOf(service(stats(40, 0, 0.1), {}), 4)).toEqual([here]);
     expect(linesOf(service(stats(0.004, 0.004, 0.1), {}), 0.004)[0]).toContain('fail, <0.01 per second');

@@ -241,7 +241,7 @@ export function MapView(props: Props) {
       (layout) => {
         if (current) {
           const move = last.current?.fitKey !== fitKey;
-          last.current = { layout, fitKey, topic, final: !searching || same };
+          last.current = { layout, fitKey, topic, final: !searching || (same && last.current!.final) };
           setPlaced({ layout, visible, graph });
           onError('');
           if (move) {

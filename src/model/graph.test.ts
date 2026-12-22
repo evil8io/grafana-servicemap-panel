@@ -805,13 +805,12 @@ describe('scope', () => {
 
   it('uses the group on the map for a filter when the metrics do not contain the namespace of a database', () => {
     const total = [row('shop/cart', 'postgres', 1, { connection_type: 'database' })];
-    const found = buildServiceGraph(
-      tables(total),
-      ['cluster', 'service_namespace'],
-      [hostsOfJobs([{ job: 'shop/postgres' }], [])]
-    );
-    const context = (label: string, value: string) =>
-      contextOf(found, [{ label, operator: '=', value }], '').map((id) => found.services.get(id)!.name);
+    const contextIn = (groupBy: string[], label: string, value: string) => {
+      const found = buildServiceGraph(tables(total), groupBy, [hostsOfJobs([{ job: 'shop/postgres' }], [])]);
+      return contextOf(found, [{ label, operator: '=', value }], '').map((id) => found.services.get(id)!.name);
+    };
+    const context = (label: string, value: string) => contextIn(['cluster', 'service_namespace'], label, value);
+    expect(contextIn(['cluster'], 'service_namespace', 'shop')).toEqual([]);
     expect(context('service_namespace', 'shop')).toEqual([]);
     expect(context('cluster', 'eu')).toEqual([]);
     expect(context('service_namespace', 'blog').sort()).toEqual(['cart', 'postgres']);
@@ -825,11 +824,13 @@ describe('scope', () => {
     ];
     const found = build(total);
     const focus = [named(found, 'api').id];
-    const list = (hosts: string[]) =>
-      names(focusOn(inTraces(found, focus, new Set(['api', 'worker']), new Set(hosts)), focus, 0));
+    const list = (hosts?: string[]) =>
+      names(focusOn(inTraces(found, focus, new Set(['api', 'worker']), hosts && new Set(hosts)), focus, 0));
     expect(named(found, 'orders').kind).toBe('service');
     expect(list(['orders'])).toContain('orders');
     expect(list([])).not.toContain('orders');
+    // Without the hosts in the traces, the panel does not know which databases to hide.
+    expect(list()).toContain('orders');
     // A service with the name of a database is not in the traces because of the database.
     const other = build([row('a/api', 'a/worker', 1), row('a/worker', 'a/cart', 1), row('a/cart', 'b/orders', 1)]);
     const api = [named(other, 'api').id];

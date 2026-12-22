@@ -1,8 +1,10 @@
 import { withUsualMessages } from './consumers';
 import {
   buildServiceGraph,
+  buildVisibleGraph,
   comparedCallers,
   compareGraphs,
+  errorShare,
   markStopped,
   NO_TABLES,
   problemOrigins,
@@ -10,6 +12,7 @@ import {
   withRecent,
 } from './graph';
 import { hostsOfJobs } from './hosts';
+import { graphSelectors } from '../data/useDetails';
 import { namesOf } from './names';
 import { addRelations, requestQueries, withRequests } from './requests';
 import { choiceOfTarget, focusChoices, focusTarget, labelsOf, searchesOf, servicesOfJob } from './scope';
@@ -118,12 +121,108 @@ describe('a database that sends its own traces', () => {
     expect(callers.map((c) => [c.service.name, c.affected, c.share])).toEqual([['api', true, 1]]);
   });
 
+  it('has the share of errors of its callers when it gets more root spans', () => {
+    const rows = [row('api', 'orders', 50, virtual), row('user', 'orders', 500, user)];
+    const errors = [row('api', 'orders', 0.12, virtual)];
+    const share = (list: Row[], failing: Row[]) => {
+      const found = buildServiceGraph({ ...NO_TABLES, total: list, failed: failing }, groupBy, orders, rows);
+      return errorShare(named(found, 'orders'));
+    };
+    expect(share(rows, errors)).toBeCloseTo(0.24);
+    // Without calls of other services in a period, only the root spans show the errors.
+    expect(share([rows[1]], [row('user', 'orders', 5, user)])).toBeCloseTo(1);
+  });
+
+  it('does not get the blame when only one of its callers has errors', () => {
+    const called = [row('api', 'orders', 10, virtual), row('cart', 'orders', 10, virtual), row('orders', 'backup', 1)];
+    const found = buildServiceGraph({ ...NO_TABLES, total: called, failed }, groupBy, orders);
+    const origins = problemOrigins(found, { warning: 1, critical: 5, slow: 1.5, verySlow: 3 });
+    expect(origins.map((o) => [o.service.name, o.kind])).toEqual([['api', 'errors']]);
+  });
+
+  it('has the latency of its own callers when another database has the same host name', () => {
+    const host = 'orders.shop.svc.cluster.local';
+    const us = { client_cluster: 'us' };
+    const called = [
+      row('api', 'orders', 1),
+      row('api', host, 10, virtual),
+      row('api', host, 10, { ...virtual, ...us }),
+    ];
+    const found = buildServiceGraph(
+      {
+        ...NO_TABLES,
+        total: called,
+        clientP95: [
+          { ...called[1], value: 0.05 },
+          { ...called[2], value: 0.4 },
+        ],
+        calleeP95: [{ server: host, value: 0.3 }],
+      },
+      groupBy,
+      orders
+    );
+    const databases = [...found.services.values()].filter((s) => s.name !== 'api');
+    expect(databases.map((s) => [!!s.calledAsDatabase, s.p95])).toEqual([
+      [true, 0.05],
+      [false, 0.4],
+    ]);
+  });
+
+  it('is in the last column, as each other database', () => {
+    const web = { client_service_namespace: 'web' };
+    const called = [
+      row('api', 'orders.shop.svc.cluster.local', 10, { ...virtual, ...web }),
+      row('api', 'cart', 1, { ...web, server_service_namespace: 'web' }),
+      row('user', 'orders', 9, user),
+    ];
+    const found = buildServiceGraph({ ...NO_TABLES, total: called }, groupBy, orders);
+    const visible = buildVisibleGraph(found, new Map(), 100, { warning: 1, critical: 5, slow: 1.5, verySlow: 3 });
+    expect(named(found, 'orders')).toMatchObject({ kind: 'service', calledAsDatabase: true });
+    expect(visible.last).toEqual([named(found, 'orders').id]);
+  });
+
+  it('shows only the calls of its callers in the graphs', () => {
+    const labels = namesOf(['client', 'server', 'server_service_namespace', 'server_cluster']);
+    const selectors = (rows: Row[]) =>
+      graphSelectors(labels, named(buildServiceGraph({ ...NO_TABLES, total: rows }, groupBy, orders), 'orders'));
+    const called = [row('api', 'orders', 10, virtual), row('user', 'orders', 9, user)];
+    expect(selectors(called).length).toBeGreaterThan(0);
+    expect(selectors(called).every((s) => s.endsWith(', client!="user"'))).toBe(true);
+    expect(selectors([row('api', 'orders', 10), called[1]]).some((s) => s.includes('client'))).toBe(false);
+  });
+
+  it('is a database in a period without labels that contains only its root spans', () => {
+    const plain = (client: string, server: string, connection_type = ''): Row => ({
+      client,
+      server,
+      connection_type,
+      value: 1,
+    });
+    const root = plain('user', 'orders', 'virtual_node');
+    const reference = [plain('web', 'api'), plain('api', 'orders', 'database'), root];
+    const found = buildServiceGraph({ ...NO_TABLES, total: [root] }, [], [], reference);
+    expect(named(found, 'orders').calledAsDatabase).toBe(true);
+  });
+
+  it('is at the same location in a period that contains only its HTTP spans', () => {
+    const [database, http] = ['database', 'virtual_node'].map((connection_type) =>
+      row('api', 'search.example.com', 1, { ...virtual, connection_type })
+    );
+    const idOf = (rows: Row[], reference?: Row[]) =>
+      named(buildServiceGraph({ ...NO_TABLES, total: rows }, groupBy, [], reference), 'search.example.com').id;
+    expect(idOf([http], [database, http])).toBe(idOf([database, http]));
+  });
+
   it('is an application when it calls a database with its own name, or gets many other calls from one caller', () => {
     for (const more of [row('orders', 'orders', 3, virtual), row('api', 'orders', 1000)]) {
       const app = errorsOf([more]);
       expect(app.calledAsDatabase).toBeUndefined();
       expect(app.ownErrors).toBe(true);
     }
+    // Then the database calls and the other calls are different calls.
+    const all = [...total, row('api', 'orders', 1000)];
+    const found = buildServiceGraph({ ...NO_TABLES, total: all, failed }, groupBy, orders);
+    expect(found.calls.find((c) => c.target === named(found, 'orders').id)).toMatchObject({ rate: 1010, failed: 4 });
   });
 
   it('is a database when its nodes call each other, or when it rarely calls itself', () => {

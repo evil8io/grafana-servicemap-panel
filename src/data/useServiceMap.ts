@@ -321,13 +321,7 @@ export function useServiceMap(
         const exprs = spans && requestQueries(graph, spans, spanNames, window ?? { range: `${seconds}s` });
         const rows = exprs && (await query(source, range, exprs).catch(() => undefined));
         const requests = rows && ([toRows(rows.requests), toRows(rows.failedRequests)] as const);
-        // The graph of a period depends on the calls of the complete time range, which change with each refresh. The cache
-        // of the earlier periods thus contains only the data.
-        const build = (reference: Row[]) => {
-          const built = buildServiceGraph(tables, groupBy, hosts, reference);
-          return requests ? withRequests(built, spanNames, ...requests) : built;
-        };
-        return { build, notice };
+        return { graph: requests ? withRequests(graph, spanNames, ...requests) : graph, notice };
       };
       const before = async (period: Period) => {
         const window = { range: `${period.seconds}s`, offset: `${period.offset}s` };
@@ -336,8 +330,7 @@ export function useServiceMap(
           range,
           () => load(window)
         ).catch(() => undefined);
-        const graph = result?.build((await complete).tables.total);
-        return graph?.calls.length ? { graph, seconds: period.seconds } : undefined;
+        return result?.graph.calls.length ? { graph: result.graph, seconds: period.seconds } : undefined;
       };
       const last = values === 'recent' ? recentSeconds(range) : undefined;
       const previous: Period = { seconds, offset: length };
@@ -356,9 +349,7 @@ export function useServiceMap(
         last ? load({ range: `${last}s` }).catch(() => undefined) : undefined,
         ...fixed[compare].map(before),
       ]);
-      const reference = (await complete).tables.total;
-      const average = a.build(reference);
-      const loadedGraph = recent ? withRecent(average, recent.build(reference)) : average;
+      const loadedGraph = recent ? withRecent(a.graph, recent.graph) : a.graph;
       let periods = earlier;
       let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
       let noVersion = false;
@@ -388,7 +379,7 @@ export function useServiceMap(
       return {
         graph: old ? compareGraphs(graph, old, recent && last ? last : seconds) : graph,
         metadata,
-        scope: JSON.stringify([groupBy, filters]),
+        scope: JSON.stringify([groupBy, filters, filter]),
         comparedWith: old ? comparedWith : '',
         notices: [
           a.notice,

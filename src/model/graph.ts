@@ -71,7 +71,7 @@ export const severity = (s: Stats, limits: Limits) => {
 /** True when only the spans of the callers show the errors and the latency of the service. */
 export const measuredByCallers = (s: Service) => s.kind !== 'service' || !!s.calledAsDatabase;
 /** The same for one relation. A client without spans and a proxy do not have a client span, so the callee measures the call. */
-export const measuredByCaller = (source: Service, target: Service, proxy = false) =>
+export const relationMeasuredByCaller = (source: Service, target: Service, proxy = false) =>
   target.kind !== 'service' || (!!target.calledAsDatabase && source.kind !== 'client' && !proxy);
 /** With a larger share of database calls to itself, a service is an application with the name of its database. */
 const MAX_SELF_SHARE = 0.1;
@@ -242,18 +242,13 @@ export function buildServiceGraph(
     return { id, path };
   };
 
-  // A database can send spans in one period only. All periods must use the same source for its values, because a
-  // comparison of its own spans with the spans of its callers shows a change that did not occur.
-  const withSpans = new Set<string>();
+  // All periods must use the same source for the values of a database, because a comparison of its own spans with the
+  // spans of its callers shows a change that did not occur.
   const relations = new Map<string, { source: string; target: string; database: number; other: number }>();
   reference.forEach((row) => {
     const [source, target] = (['client', 'server'] as const).map((side) => {
       const d = describe(row, side);
-      const { id } = placeOf(d);
-      if (d.kind === 'service') {
-        withSpans.add(id);
-      }
-      return { id, kind: d.kind };
+      return { id: placeOf(d).id, kind: d.kind };
     });
     // The root spans of a database do not have a caller, so they do not show how the other services call it.
     if (source.kind !== 'client') {
@@ -266,7 +261,8 @@ export function buildServiceGraph(
   /** The database calls of other services to each service, minus the calls that a database does not get. */
   const databaseCalls = new Map<string, number>();
   relations.forEach(({ source, target, database, other }) => {
-    // One call can have a database span and an HTTP span, so only the rest of the HTTP calls are other calls.
+    // One call can have a database span and an HTTP span, so only the rest of the HTTP calls are other calls. The nodes of a
+    // database rarely send queries to each other, so each such query counts as many other calls.
     const calls = source === target ? -database / MAX_SELF_SHARE : database - Math.max(0, other - database);
     databaseCalls.set(target, (databaseCalls.get(target) ?? 0) + calls);
   });
@@ -301,8 +297,8 @@ export function buildServiceGraph(
     ) {
       service.kind = d.kind;
     }
-    // A database that also starts calls has pods and labels, as a service.
-    if (service.kind === 'database' && (d.kind === 'service' || withSpans.has(id))) {
+    // A database that also sends spans has pods and labels, as a service.
+    if (service.kind === 'database' && d.kind === 'service') {
       service.kind = 'service';
     }
     const identity = JSON.stringify(d.identity);
@@ -332,7 +328,11 @@ export function buildServiceGraph(
         sums.set(key, sum);
       }
     });
-    sums.forEach(({ s, t, types }) => apply(s, t, Math.max(...types.values())));
+    sums.forEach(({ s, t, types }) => {
+      const values = [...types.values()];
+      const isDatabase = t.kind !== 'service' || (databaseCalls.get(t.id) ?? 0) > 0;
+      apply(s, t, isDatabase ? Math.max(...values) : values.reduce((sum, value) => sum + value, 0));
+    });
   };
 
   const calls = new Map<string, Call>();
@@ -388,19 +388,18 @@ export function buildServiceGraph(
     calls.get(keyOf(s.id, t.id))!.failed += value;
     t.failed += value;
   });
-  // The root spans of a database and the spans of its callers are the same calls, so the larger value counts.
+  // The root spans of a database and the spans of its callers are the same calls, so the larger rate counts. Its own spans
+  // often do not contain the errors, so the share of errors is from the callers.
   const isRoot = (c: Call) => services.get(c.source)!.kind === 'client';
   services.forEach((s) => {
     const own = s.calledAsDatabase ? [...calls.values()].filter((c) => c.target === s.id) : [];
     if (own.some(isRoot)) {
-      const larger = (value: (c: Call) => number) =>
-        Math.max(
-          ...[true, false].map((root) =>
-            own.filter((c) => isRoot(c) === root).reduce((total, c) => total + value(c), 0)
-          )
-        );
-      s.rate = larger((c) => c.rate ?? 0);
-      s.failed = larger((c) => c.failed);
+      const [root, called] = [true, false].map((x) => {
+        const part = own.filter((c) => isRoot(c) === x);
+        return { rate: part.reduce((n, c) => n + (c.rate ?? 0), 0), failed: part.reduce((n, c) => n + c.failed, 0) };
+      });
+      s.rate = Math.max(root.rate, called.rate);
+      s.failed = called.rate ? (s.rate * called.failed) / called.rate : root.failed;
     }
   });
   // Two latencies cannot be added. The calls with all labels are most of the calls of a service, so their value counts.
@@ -425,7 +424,7 @@ export function buildServiceGraph(
   const callLatency = (table: Row[], virtual: boolean) =>
     completeFirst(table).forEach((row) => {
       const sides = existing(row);
-      if (sides && measuredByCaller(...sides) === virtual) {
+      if (sides && relationMeasuredByCaller(...sides) === virtual) {
         addLatency(calls.get(keyOf(sides[0].id, sides[1].id)), row.value);
       }
     });

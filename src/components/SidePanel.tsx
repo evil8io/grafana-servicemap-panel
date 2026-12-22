@@ -24,10 +24,10 @@ import { Source, toSeries } from '../data/api';
 import {
   Cause,
   graphQueries,
+  graphSelectors,
   FromSpans,
   fromSpans,
   Label,
-  serviceSelectors,
   useAttributes,
   useApp,
   useCauses,
@@ -53,7 +53,7 @@ import {
   errorShare,
   levelOf,
   Limits,
-  measuredByCaller,
+  relationMeasuredByCaller,
   measuredByCallers,
   severity,
   slowLevel,
@@ -676,7 +676,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const { value: info } = useInfo(c.source, c.range, c.metadata, service);
   const { value: events } = useEvents(c.source, c.range, service, info);
   const { value: pods } = usePods(c.source, c.range, service, info);
-  const { matchers } = serviceSelectors(c.metadata.names, service);
+  const matchers = graphSelectors(c.metadata.names, service);
   const isSlow = slowLevel(service, c.limits) > 1;
   const errorSearch = useTraceSearch(c.range, c.ready, hasErrors(service, c.limits));
   const slowSearch = useTraceSearch(c.range, c.ready, isSlow);
@@ -1006,7 +1006,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
     errorSearch.on ? relationExceptions(source, target, peers, c.attributes, proxy) : undefined
   );
   const logs = useLogs(c.logs, c.range, target);
-  const virtual = measuredByCaller(source, target, proxy);
+  const virtual = relationMeasuredByCaller(source, target, proxy);
   const spanSource = fromSpans(target, source);
   const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, {
     caller: true,
