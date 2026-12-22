@@ -42,13 +42,18 @@ export function parseMatchers(text: string): Filter[] {
 }
 
 export function identitySelectors(names: Names, side: Side, identities: Identity[]): string[] {
-  return identities.map((i) =>
+  // A caller with a short name is not a callee, so its name without a namespace would match other services.
+  const callees = identities.filter((i) => !i.calleeNamespace);
+  return (side === 'server' && callees.length ? callees : identities).map((i) =>
     [
       `${side}=${quote(i.name)}`,
       ...Object.entries(i.labels).map(([l, v]) => `${sideLabel(names, l, side)}=${quote(v)}`),
       // The metrics do not contain the namespace of a host with a short name.
       ...(side === 'server' && i.callerNamespace
         ? [`${sideLabel(names, NAMESPACE, 'client')}=${quote(i.callerNamespace)}`]
+        : []),
+      ...(side === 'client' && i.calleeNamespace
+        ? [`${sideLabel(names, NAMESPACE, 'server')}=${quote(i.calleeNamespace)}`]
         : []),
     ].join(', ')
   );

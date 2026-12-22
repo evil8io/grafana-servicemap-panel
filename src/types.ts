@@ -133,6 +133,8 @@ export interface Identity {
   labels: Record<string, string>;
   /** The namespace of the callers, for a host with a short name. Another namespace can have a host with the same name. */
   callerNamespace?: string;
+  /** The namespace of the callees, for a caller with a short name. */
+  calleeNamespace?: string;
 }
 
 export interface Service extends Stats {

@@ -14,7 +14,7 @@ import {
   Stats,
   VisibleGraph,
 } from '../types';
-import { findHost, KnownHosts } from './hosts';
+import { findHost, isMessagingSystem, KnownHosts, swapSides, UNKNOWN_CALLER, unnamedDatabase } from './hosts';
 import { columnsOf, onlyOuterGroups, withoutRelations } from './placement';
 
 export type Row = Record<string, string | number | null | undefined>;
@@ -134,17 +134,24 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     if (hasLabels(row, side) || instrumented.has(raw)) {
       return known;
     }
-    if (side === 'client') {
+    if (side === 'client' && raw === UNKNOWN_CALLER) {
       return { ...known, kind: 'client' as Kind };
     }
     const type = text(row.connection_type);
     const kind: Kind =
-      type === 'messaging_system'
-        ? 'broker'
-        : type === 'database' || databases.has(pair(row))
-          ? 'database'
-          : 'external';
-    const own = findHost(row, hosts);
+      side === 'client'
+        ? isMessagingSystem(raw)
+          ? 'broker'
+          : 'client'
+        : type === 'messaging_system'
+          ? 'broker'
+          : type === 'database' || databases.has(pair(row))
+            ? 'database'
+            : 'external';
+    // A host is a service without spans.
+    const found = kind === 'external' || kind === 'client' ? ('host' as Kind) : kind;
+    const view = side === 'client' ? swapSides(row) : row;
+    const own = findHost(view, hosts) ?? (kind === 'database' ? unnamedDatabase(view) : undefined);
     if (own) {
       return {
         ...known,
@@ -152,10 +159,16 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
         namespace: own.namespace,
         labels: labels.map(({ label }) => ({
           label,
-          value: label.includes('namespace') ? own.namespace : LOCATION.test(label) ? text(row[`client_${label}`]) : '',
+          value: label.includes('namespace')
+            ? own.namespace
+            : LOCATION.test(label)
+              ? text(view[`client_${label}`])
+              : '',
         })),
-        kind: kind === 'external' ? ('host' as Kind) : kind,
-        identity: own.short ? { ...identity, callerNamespace: own.namespace } : identity,
+        kind: found,
+        identity: own.short
+          ? { ...identity, [side === 'client' ? 'calleeNamespace' : 'callerNamespace']: own.namespace }
+          : identity,
       };
     }
     const host = raw.replace(/\.$/, '').match(KUBERNETES_HOST);
@@ -163,14 +176,14 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
       // The DNS name of a Kubernetes Service contains the namespace.
       const own = labels.map(({ label }) => ({
         label,
-        value: label.includes('namespace') ? host[2] : LOCATION.test(label) ? text(row[`client_${label}`]) : '',
+        value: label.includes('namespace') ? host[2] : LOCATION.test(label) ? text(view[`client_${label}`]) : '',
       }));
       return {
         ...known,
         name: host[1],
         namespace: host[2],
         labels: own,
-        kind: kind === 'external' ? ('host' as Kind) : kind,
+        kind: found,
       };
     }
     return { ...known, kind };
@@ -207,12 +220,17 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
       }
     }
     // A broker can also have spans of its own, for example from eBPF. The messages are more important than these requests.
-    if ((service.kind === 'host' && d.kind === 'service') || (service.kind === 'service' && d.kind === 'broker')) {
+    if (
+      (service.kind === 'host' && ['service', 'broker', 'database'].includes(d.kind)) ||
+      (service.kind === 'service' && d.kind === 'broker')
+    ) {
       service.kind = d.kind;
     }
     const identity = JSON.stringify(d.identity);
     if (!service.identities.some((i) => JSON.stringify(i) === identity)) {
-      service.identities.push(d.identity);
+      // The labels of the first identity limit the queries to one cluster.
+      const first = Object.values(d.identity.labels).some(Boolean);
+      service.identities.splice(first ? 0 : service.identities.length, 0, d.identity);
     }
     return service;
   };

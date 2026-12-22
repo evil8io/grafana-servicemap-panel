@@ -87,7 +87,7 @@ export function relationQuery(
   proxy = false
 ): string {
   const error = errors ? ERROR : duration(slower);
-  if (source.kind === 'client') {
+  if (source.kind !== 'service') {
     return spans([...own(target, attributes), CALLEE, ROOT, error]);
   }
   if (target.kind !== 'service') {
@@ -190,7 +190,7 @@ export function slowRelation(
   attributes: Attributes,
   proxy = false
 ): string {
-  if (source.kind === 'client' || target.kind !== 'service') {
+  if (source.kind !== 'service' || target.kind !== 'service') {
     return relationQuery(source, target, false, peerAttributes, attributes, seconds) + OPERATION;
   }
   // This operator returns only the spans of the callee.

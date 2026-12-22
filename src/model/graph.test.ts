@@ -16,6 +16,8 @@ import {
 } from './graph';
 import { candidates, hostsOfJobs, hostsOfServices } from './hosts';
 import { askAboutMap, askAboutService } from './explain';
+import { namesOf } from './names';
+import { identitySelectors } from './promql';
 import {
   contextOf,
   focusOn,
@@ -218,6 +220,52 @@ describe('buildServiceGraph', () => {
     const found = [...graph.services.values()].filter((s) => s.name === 'nats');
     expect(found.map((s) => [s.kind, s.rate, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
       ['broker', 8, 'eu', 'shop'],
+    ]);
+  });
+
+  it('shows a broker one time when its consumers name it without a namespace', () => {
+    const virtual = { connection_type: 'virtual_node' };
+    const total = [
+      row('nats', 'shop/worker', 3, virtual),
+      row('shop/cart', 'nats', 5, { connection_type: 'messaging_system' }),
+      row('user', 'shop/nats', 1, virtual),
+      row('nats', 'blog/worker', 2, virtual),
+    ];
+    expect(candidates(total).services).toEqual([
+      { name: 'nats', namespace: 'blog' },
+      { name: 'nats', namespace: 'shop' },
+    ]);
+    const hosts = [hostsOfJobs([{ job: 'shop/nats' }], [])];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
+    const found = [...graph.services.values()].filter((s) => s.name === 'nats');
+    expect(found.map((s) => [s.kind, s.rate, s.out, ...s.path.map((id) => graph.groups.get(id)!.title)])).toEqual([
+      ['broker', 6, 3, 'eu', 'shop'],
+      ['broker', null, 2, 'Message brokers'],
+    ]);
+    // The labels of the cluster come first, because they limit the queries.
+    expect(found[0].identities.map((i) => [i.labels.cluster, i.callerNamespace, i.calleeNamespace])).toEqual([
+      ['eu', undefined, undefined],
+      ['', undefined, 'shop'],
+      ['', 'shop', undefined],
+    ]);
+    const names = namesOf([]);
+    expect(identitySelectors(names, 'client', found[0].identities)[1]).toContain('server_service_namespace="shop"');
+    expect(identitySelectors(names, 'server', found[0].identities)).toHaveLength(2);
+  });
+
+  it('shows an unnamed database for each namespace', () => {
+    const database = { connection_type: 'database' };
+    const graph = build([
+      row('shop/cart', 'postgresql', 1, database),
+      row('shop/jobs', 'postgresql', 2, database),
+      row('blog/api', 'postgresql', 4, database),
+      row('shop/cart', 'orders', 8, database),
+    ]);
+    const databases = [...graph.services.values()].filter((s) => s.kind === 'database');
+    expect(databases.map((s) => [s.name, s.rate, s.path.map((id) => graph.groups.get(id)!.title).join('/')])).toEqual([
+      ['postgresql', 3, 'eu/shop'],
+      ['postgresql', 4, 'eu/blog'],
+      ['orders', 8, 'Databases'],
     ]);
   });
 

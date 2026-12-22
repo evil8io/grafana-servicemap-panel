@@ -33,9 +33,49 @@ function parse(row: Row): { service?: KubernetesHost; address?: string; short?: 
   return namespace && SHORT.test(server) ? { service: { name: server, namespace }, short: true } : {};
 }
 
+/** The name that Tempo gives to a caller without spans and without a name. */
+export const UNKNOWN_CALLER = 'user';
+
+/** The row with the caller as the callee. A caller without spans, for example a message broker, then has the same lookup. */
+export const swapSides = (row: Row): Row =>
+  Object.fromEntries(
+    Object.entries(row).map(([label, value]) => [
+      label.replace(/^(client|server)(?=_|$)/, (side) => (side === 'client' ? 'server' : 'client')),
+      value,
+    ])
+  );
+
+/**
+ * The values of db.system.name in the OpenTelemetry conventions. Tempo uses the value as the name of a database when the
+ * client does not send an address.
+ */
+const DATABASE_SYSTEMS = new Set(
+  (
+    'actian.ingres aws.dynamodb aws.redshift azure.cosmosdb cassandra clickhouse cockroachdb couchbase couchdb derby ' +
+    'elasticsearch firebirdsql gcp.spanner geode h2database hbase hive hsqldb ibm.db2 ibm.informix ibm.netezza influxdb ' +
+    'instantdb intersystems.cache mariadb memcached microsoft.sql_server mongodb mysql neo4j opensearch oracle.db ' +
+    'other_sql postgresql redis sap.hana sap.maxdb softwareag.adabas sqlite teradata trino'
+  ).split(' ')
+);
+
+/** The values of messaging.system. Tempo uses the value as the name of a broker that calls a consumer. */
+const MESSAGING_SYSTEMS = new Set(
+  'activemq aws.sns aws_sqs eventgrid eventhubs gcp_pubsub jms kafka nats pulsar rabbitmq rocketmq servicebus'.split(
+    ' '
+  )
+);
+export const isMessagingSystem = (name: string) => MESSAGING_SYSTEMS.has(name);
+
+/** Different databases can have only the name of their system. The namespace of the caller separates them. */
+export function unnamedDatabase(row: Row): (KubernetesHost & { short: boolean }) | undefined {
+  const [name, namespace] = [text(row.server), text(row.client_service_namespace)];
+  return namespace && DATABASE_SYSTEMS.has(name) ? { name, namespace, short: true } : undefined;
+}
+
 /** The services and the addresses to look for in the metrics of the cluster. */
 export function candidates(rows: Row[]): { services: KubernetesHost[]; addresses: string[] } {
-  const all = rows.map(parse);
+  const callers = rows.filter((row) => text(row.client) !== UNKNOWN_CALLER).map(swapSides);
+  const all = [...rows, ...callers].map(parse);
   const services = new Map(all.flatMap(({ service }) => (service ? [[keyOf(service), service] as const] : [])));
   return {
     services: [...services.keys()].sort().map((key) => services.get(key)!),
