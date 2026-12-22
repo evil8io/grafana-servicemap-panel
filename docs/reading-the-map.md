@@ -77,7 +77,8 @@ For a slow service, the side panel shows:
 The comparison under "Slowest operations" reads all calls of the same period, not only the latest traces. This needs TraceQL metrics in Tempo. Without them, the comparison is not there.
 
 - It shows at most five attributes. For example, `http.route = /api/tape` with 20 % of the slow calls and 0 % of the others means that this route is a part of the problem, but not all of it.
-- An attribute counts only if the difference is at least 10 percentage points, if a call with this value is about 3 times as likely to be slow as a call without it, and if chance does not explain it.
+- An attribute counts only if the difference is at least 10 percentage points and chance does not explain it. A value that is also frequent in the other calls needs a larger difference: with 50 % of the others, it needs at least 75 % of the slow calls.
+- "At least" and "at most" mean that Tempo did not count all calls. This occurs for an attribute with more than 50 values. The list then shows a value only if its difference is certain.
 - Several attributes can describe the same calls, for example a pod and its node. The list then shows one of them, and its tooltip shows the others.
 - Technical IDs, ports, and sizes are not in the list. The attributes that the panel uses to find the calls are not there either.
 - It needs at least 30 slow calls and 30 other calls. With fewer calls, chance often makes one value look important. For a service with few requests, search the complete time range.

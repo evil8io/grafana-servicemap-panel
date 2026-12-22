@@ -755,6 +755,7 @@ describe('scope', () => {
       value: 'api-1',
       slow: 0.8,
       other: 0.25,
+      atLeast: false,
       atMost: true,
       same: [node],
     };

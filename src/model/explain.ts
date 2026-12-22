@@ -144,8 +144,8 @@ const details = (f: Facts) => ({
     ? {
         attributesThatAreMoreFrequentInTheSlowCalls: f.differences.map((x) => ({
           attribute: x.attribute,
-          value: x.value.slice(0, MAX_STACK),
-          percentOfTheSlowCalls: round(100 * x.slow),
+          ...(x.value ? { value: x.value.slice(0, MAX_STACK) } : {}),
+          [x.atLeast ? 'percentOfTheSlowCallsAtLeast' : 'percentOfTheSlowCalls']: round(100 * x.slow),
           [x.atMost ? 'percentOfTheOtherCallsAtMost' : 'percentOfTheOtherCalls']: round(100 * x.other),
           ...(x.same.length ? { attributesWithTheSameShares: x.same.map((y) => y.attribute) } : {}),
         })),

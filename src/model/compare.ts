@@ -19,14 +19,19 @@ export interface Difference extends AttributeValue {
   /** The part of the slow calls and of the other calls with this value, from 0 to 1. */
   slow: number;
   other: number;
-  /** Tempo did not return the number of the other calls with this value. The share is then the highest possible share. */
+  /** Tempo did not count all calls. The share of the slow calls is then the lowest possible share. */
+  atLeast: boolean;
+  /** The share of the other calls is then the highest possible share. */
   atMost: boolean;
   /** Other attributes with the same shares, which usually describe the same calls. */
   same: AttributeValue[];
 }
 
-/** The number of values that Tempo returns for each attribute. */
-export const COMPARED_VALUES = 10;
+/**
+ * The number of values that Tempo returns for each attribute. An attribute with more values, for example with many pods or
+ * customers, does not have exact shares and is then often not in the result.
+ */
+export const COMPARED_VALUES = 50;
 const MAX_DIFFERENCES = 5;
 
 /**
@@ -37,8 +42,8 @@ const MIN_CALLS = 30;
 /** A smaller difference explains less than a tenth of the slow calls. */
 const MIN_DIFFERENCE = 0.1;
 /**
- * A call with the value has to be about 3 times as likely to be slow as a call without it. A value that is also frequent
- * in the other calls does not lead to the cause, for example 40 % and 30 %.
+ * The odds of the value in the slow calls, divided by its odds in the other calls. A value that is also frequent in the
+ * other calls does not lead to the cause, so with 50 % of the other calls it needs 75 % of the slow calls.
  */
 const MIN_ODDS = 3;
 /** In standard errors. It is higher than for a single value, because one comparison contains many values. */
@@ -162,17 +167,20 @@ export function differences(series: TraceSeries[], query: string): Difference[] 
     // Tempo can count some attributes one time with the value and one time as "nil".
     const calls = (side: Side, all: number) => Math.max(all, side.total - (side.counts.get('nil') ?? 0));
     const [slowTotal, otherTotal] = [calls(slow, slowCalls), calls(other, otherCalls)];
-    const listed = [...other.counts.values()];
-    const rest = Math.max(0, other.total - listed.reduce((sum, x) => sum + x, 0));
-    const hidden = listed.length < COMPARED_VALUES ? 0 : Math.min(rest, ...listed);
+    // Tempo adds the most frequent values of many parts of the traces. A part does not report its rare values, so each of
+    // the calls without a value can belong to each value.
+    const missing = (side: Side) =>
+      Math.max(0, Math.round(side.total - [...side.counts.values()].reduce((sum, x) => sum + x, 0)));
+    const [slowMissing, otherMissing] = [missing(slow), missing(other)];
     slow.counts.forEach((count, value) => {
-      const otherCount = other.counts.get(value) ?? hidden;
+      const otherCount = Math.min(otherTotal, (other.counts.get(value) ?? 0) + otherMissing);
       const x: Difference = {
         attribute,
         value,
         slow: count / slowTotal,
         other: otherCount / otherTotal,
-        atMost: !other.counts.has(value) && hidden > 0,
+        atLeast: slowMissing > 0,
+        atMost: otherMissing > 0,
         same: [],
       };
       const mean = (count + otherCount) / (slowTotal + otherTotal);
@@ -210,13 +218,44 @@ export function differences(series: TraceSeries[], query: string): Difference[] 
   return rows.sort((a, b) => b.slow - b.other - (a.slow - a.other)).slice(0, MAX_DIFFERENCES);
 }
 
-const FREE_TEXT = /message|query|statement|text|exception|url_full|http_(url|target)$/i;
+/**
+ * The attributes whose values are names from the code or the infrastructure. Each other attribute can contain data, for
+ * example a query or the name of a customer.
+ */
+const WITHOUT_DATA = new RegExp(
+  `^(${[
+    'error_type',
+    '(\\w+_)?status_code',
+    'service_(name|namespace|version|instance_id)',
+    'deployment_environment(_name)?',
+    'k8s_[a-z]+_name',
+    'container_(name|image_name|image_tags?)',
+    'host_(name|type|arch)',
+    'os_(type|version)',
+    'cloud_(provider|platform|region|availability_zone)',
+    'vcs_ref_head_(name|revision)',
+    'telemetry_(sdk|distro)_(name|language|version)',
+    'process_runtime_(name|version)',
+    'http_(route|method|request_method)',
+    'url_(template|scheme)',
+    'network_protocol_(name|version)',
+    'rpc_(system|service|method)',
+    'db_(system|system_name|operation|operation_name|collection_name|namespace)',
+    'messaging_(system|operation|operation_name|operation_type|destination_name|consumer_group_name)',
+    '(peer_service|server_address)',
+  ].join('|')})$`
+);
+const isWithoutData = (attribute: string) =>
+  SCOPE.test(attribute)
+    ? WITHOUT_DATA.test(normal(nameOf(attribute)).toLowerCase())
+    : attribute in INTRINSICS && attribute !== 'statusMessage';
 
-/** The differences for the Assistant. The text of an error or a query can contain data. */
+/** The differences for the Assistant. Without texts, an attribute that can contain data has an empty value. */
 export const withoutTexts = (list: Difference[] | undefined, assistant: ServiceMapOptions['assistant']) =>
   assistant === 'on'
     ? list
-    : list?.flatMap(({ attribute, value, same, ...shares }) => {
-        const [first, ...rest] = [{ attribute, value }, ...same].filter((x) => !FREE_TEXT.test(normal(x.attribute)));
-        return first ? [{ ...first, ...shares, same: rest }] : [];
+    : list?.map(({ attribute, value, same, ...shares }): Difference => {
+        const all = [{ attribute, value }, ...same].map((x) => (isWithoutData(x.attribute) ? x : { ...x, value: '' }));
+        const first = all.find((x) => x.value) ?? all[0];
+        return { ...first, ...shares, same: all.filter((x) => x !== first) };
       });

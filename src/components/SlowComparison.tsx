@@ -11,6 +11,7 @@ import { Attributes } from '../model/traceql';
 import { Service } from '../types';
 
 const percent = (share: number) => `${Math.round(100 * share)} %`;
+const slowText = ({ slow, atLeast }: Difference) => (atLeast ? `At least ${Math.floor(100 * slow)} %` : percent(slow));
 const otherText = ({ other, atMost }: Difference) => (atMost ? `at most ${Math.ceil(100 * other)} %` : percent(other));
 const text = (x: AttributeValue) => `${attributeTitle(x.attribute)} = ${x.value}`;
 
@@ -50,7 +51,7 @@ export function SlowComparison({
             <span className={s.sub}>{attributeTitle(x.attribute)} =</span> {x.value}
           </div>
           <div className={s.sub}>
-            {percent(x.slow)} of the slow calls, {otherText(x)} of the others
+            {slowText(x)} of the slow calls, {otherText(x)} of the others
           </div>
         </div>
       ))}
