@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.8.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.4...v0.8.0) (2026-12-22)
+
+
+### Features
+
+* focus on any service or group from one list, and limit the hints to the focus ([#56](https://github.com/evil8io/grafana-servicemap-panel/issues/56)) ([a7a6e9b](https://github.com/evil8io/grafana-servicemap-panel/commit/a7a6e9bac123f47461df3f8b2219027febf6cb25))
+* show readable label names for the groups and in the option "Group by" ([6c58f6a](https://github.com/evil8io/grafana-servicemap-panel/commit/6c58f6a780517d555451ced17fc94b9ebb5d4dde))
+* show the CPU and memory of the pods, and what the slow calls have in common ([#59](https://github.com/evil8io/grafana-servicemap-panel/issues/59)) ([6c58f6a](https://github.com/evil8io/grafana-servicemap-panel/commit/6c58f6a780517d555451ced17fc94b9ebb5d4dde))
+* use less space for the map, and put entry points first and databases last ([#57](https://github.com/evil8io/grafana-servicemap-panel/issues/57)) ([5dc56c6](https://github.com/evil8io/grafana-servicemap-panel/commit/5dc56c6cba77e78f3ec5cdc7063c10b87411179e))
+
+
+### Bug Fixes
+
+* hide the hosts that are not in the traces of the focus ([6c58f6a](https://github.com/evil8io/grafana-servicemap-panel/commit/6c58f6a780517d555451ced17fc94b9ebb5d4dde))
+* keep the keyboard focus on a group that opens or closes ([6c58f6a](https://github.com/evil8io/grafana-servicemap-panel/commit/6c58f6a780517d555451ced17fc94b9ebb5d4dde))
+* show a message broker one time, and separate databases that have only the name of their type ([#58](https://github.com/evil8io/grafana-servicemap-panel/issues/58)) ([e6b2cac](https://github.com/evil8io/grafana-servicemap-panel/commit/e6b2cacc35d7984584d9a2e077eb537682cff451))
+* show one card for a service when some of its calls do not have a namespace ([6c58f6a](https://github.com/evil8io/grafana-servicemap-panel/commit/6c58f6a780517d555451ced17fc94b9ebb5d4dde))
+
+
+### Miscellaneous Chores
+
+* **deps:** update googleapis/release-please-action action to v5.0.4 ([#49](https://github.com/evil8io/grafana-servicemap-panel/issues/49)) ([082be69](https://github.com/evil8io/grafana-servicemap-panel/commit/082be69d73402edec3a51ec2bce7dbe3f2c0e592))
+* **renovate:** merge non-major updates after the checks pass ([#52](https://github.com/evil8io/grafana-servicemap-panel/issues/52)) ([147e9c7](https://github.com/evil8io/grafana-servicemap-panel/commit/147e9c7ee3a16f65268d8d30872c6a109b331875))
+
 ## [0.7.4](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.7.3...v0.7.4) (2026-12-17)
 
 
