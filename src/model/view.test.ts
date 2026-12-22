@@ -2,12 +2,13 @@ import { Service, ServiceMapOptions } from '../types';
 import { groupExceptions, latestOf } from './exceptions';
 import { causeAttributes } from './spanMetrics';
 import { exploreUrl, logLabels, logql, logsDrilldownUrl, traceLogql, tracesDrilldownUrl } from './links';
-import { namesOf } from './names';
+import { labelTitles, namesOf } from './names';
 import {
   anySpanInGroup,
   attributesOf,
   causeQuery,
   exceptionQuery,
+  hostsInTraces,
   relationQuery,
   serviceExceptions,
   withoutSplitNames,
@@ -67,11 +68,36 @@ describe('URL', () => {
   });
 });
 
+describe('label titles', () => {
+  it('makes the names readable, with and without dots', () => {
+    const title = labelTitles(['k8s_cluster_name', 'service_namespace', 'k8s_namespace_name', 'team']);
+    expect(['k8s_cluster_name', 'service_namespace', 'k8s.namespace.name', 'team', 'name'].map(title)).toEqual([
+      'Kubernetes cluster',
+      'Service namespace',
+      'Kubernetes namespace',
+      'Team',
+      'Name',
+    ]);
+  });
+
+  it('keeps the names of two labels that would look the same', () => {
+    const title = labelTitles(['team', 'team_name', 'team.name', 'region']);
+    expect(['team', 'team_name', 'region'].map(title)).toEqual(['team', 'team_name', 'Region']);
+  });
+});
+
 describe('TraceQL', () => {
   const service = (name: string, more: Partial<Service> = {}) =>
     ({ name, namespace: 'shop', kind: 'service', identities: [{ name, labels: {} }], rate: 1, ...more }) as Service;
 
   const none = attributesOf([]);
+
+  it('splits the query for the hosts, because Tempo groups by at most 5 attributes', () => {
+    const queries = hostsInTraces('{ x }', ['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(queries.map((q) => q.split(' by ')[1])).toEqual(['(span.a, span.b, span.c, span.d, span.e)', '(span.f)']);
+    expect(queries[1]).toBe('{ x } && { (kind = client || kind = producer) && (span.f != nil) } | rate() by (span.f)');
+    expect(hostsInTraces('{ x }', [])).toEqual([]);
+  });
 
   it('finds the traces of a group only with the attributes of all its labels', () => {
     const labels = { k8s_cluster_name: 'eu', service_namespace: 'shop' };

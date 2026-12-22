@@ -549,9 +549,9 @@ export function useSameTraces(
       Promise.all(queries.map((query) => searchTraces(traces!, last, query, 300, 1))),
       // Without TraceQL metrics, the hosts without spans stay on the map.
       peers.length
-        ? Promise.all(queries.map((query) => traceRates(traces!, last, hostsInTraces(query, peers)))).catch(
-            () => undefined
-          )
+        ? Promise.all(
+            queries.flatMap((query) => hostsInTraces(query, peers)).map((query) => traceRates(traces!, last, query))
+          ).catch(() => undefined)
         : undefined,
     ]);
     const hosts =

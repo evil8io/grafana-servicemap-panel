@@ -3,6 +3,7 @@ import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Button, Combobox, FilterInput, IconButton, MultiCombobox, RadioButtonGroup, useStyles2 } from '@grafana/ui';
 import { labelValues, Source } from '../data/api';
+import { labelTitles } from '../model/names';
 import { PREFIX } from '../model/promql';
 import { FocusChoice } from '../model/scope';
 import { Causes, Compare, Direction, Filter, FocusDirection, Operator, Values, View } from '../types';
@@ -100,7 +101,7 @@ export function Toolbar({
     return () => document.removeEventListener('pointerdown', close);
   }, [menu]);
   const names = [...new Set([...view.groupBy, ...labels.keys()])];
-  const title = (name: string) => labels.get(name) ?? name;
+  const title = labelTitles(names);
   const focus = view.focus;
   const settings = (
     <>
@@ -108,7 +109,7 @@ export function Toolbar({
         <MultiCombobox
           aria-label="Group by"
           placeholder="Group by"
-          options={names.map((value) => ({ value, label: title(value) }))}
+          options={names.map((value) => ({ value, label: title(value), description: labels.get(value) ?? value }))}
           value={view.groupBy}
           onChange={(list) => onChange({ groupBy: list.map((o) => o.value) })}
         />
@@ -186,7 +187,7 @@ export function Toolbar({
     <>
       {view.filters.map((f, i) => (
         <span key={`${i} ${f.label}`} className={s.chip}>
-          {title(f.label)} {f.operator} {f.value}
+          {f.label === 'service' ? 'Service' : title(f.label)} {f.operator} {f.value}
           <IconButton
             name="times"
             size="sm"
@@ -227,7 +228,7 @@ export function Toolbar({
         placeholder={focusName ?? 'Focus on'}
         options={focusOptions.map(({ groupLabel, ...o }) => ({
           ...o,
-          group: groupLabel ? title(groupLabel) : 'service',
+          group: groupLabel ? title(groupLabel) : 'Service',
         }))}
         value={focusChoice ?? null}
         onChange={(o) =>
@@ -394,6 +395,7 @@ interface FormProps {
 
 function FilterForm({ source, range, labels, onAdd, onCancel }: FormProps) {
   const s = useStyles2(styles);
+  const title = labelTitles([...labels.keys()]);
   const [label, setLabel] = useState('service');
   const [operator, setOperator] = useState<Operator>('=');
   const load = async (input: string) => {
@@ -415,8 +417,8 @@ function FilterForm({ source, range, labels, onAdd, onCancel }: FormProps) {
         width={26}
         aria-label="Label"
         options={[
-          { value: 'service', label: 'service' },
-          ...[...labels].map(([value, name]) => ({ value, label: name })),
+          { value: 'service', label: 'Service' },
+          ...[...labels].map(([value, name]) => ({ value, label: title(value), description: name })),
         ]}
         value={label}
         onChange={(o) => setLabel(o.value)}

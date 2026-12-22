@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { getDefaultTimeRange, StandardEditorProps } from '@grafana/data';
 import { MultiCombobox } from '@grafana/ui';
 import { findSource, labelNames } from '../data/api';
-import { normal } from '../model/names';
+import { labelTitles, normal } from '../model/names';
 import { PREFIX } from '../model/promql';
 import { ServiceMapOptions } from '../types';
 
@@ -30,12 +30,14 @@ export function GroupByEditor({ value, onChange, context }: StandardEditorProps<
     };
   }, [name]);
   const selected = (value ?? []).filter(Boolean).map(normal);
+  const all = [...new Set([...selected, ...labels])];
+  const title = labelTitles(all);
   return (
     <MultiCombobox
       aria-label="Group by"
       placeholder="Select labels"
       createCustomValue
-      options={[...new Set([...selected, ...labels])].map((l) => ({ value: l, label: l }))}
+      options={all.map((l) => ({ value: l, label: title(l), description: l }))}
       value={selected}
       onChange={(list) => onChange(list.map((o) => o.value))}
     />

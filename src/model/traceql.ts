@@ -144,14 +144,22 @@ export function callsToHosts(services: Service[], peerAttributes: string[]): str
   return hosts.length ? [spans([CALLER, `(${hosts.join(' || ')})`])] : [];
 }
 
+/** Tempo returns an error for a query with more attributes in "by". */
+const MAX_GROUP_BY = 5;
+
 /**
  * The hosts without spans in the traces that the search finds. It reads all traces, because the latest traces do not
  * contain a rare host.
  */
-export function hostsInTraces(search: string, peerAttributes: string[]): string {
+export function hostsInTraces(search: string, peerAttributes: string[]): string[] {
   const names = peerAttributes.map((a) => `span.${a}`);
-  const named = names.map((a) => `${a} != nil`).join(' || ');
-  return `${search} && { (kind = client || kind = producer) && (${named}) } | rate() by (${names.join(', ')})`;
+  const parts = Array.from({ length: Math.ceil(names.length / MAX_GROUP_BY) }, (_, i) =>
+    names.slice(i * MAX_GROUP_BY, (i + 1) * MAX_GROUP_BY)
+  );
+  return parts.map((part) => {
+    const named = part.map((a) => `${a} != nil`).join(' || ');
+    return `${search} && { (kind = client || kind = producer) && (${named}) } | rate() by (${part.join(', ')})`;
+  });
 }
 
 export function serviceQuery(
