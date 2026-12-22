@@ -2,16 +2,16 @@
 
 ## Colors and marks
 
-| You see                                     | Meaning                                                             |
-| ------------------------------------------- | ------------------------------------------------------------------- |
-| Red border and circle                       | At least 5 % errors, or at least 3 times slower than before         |
-| Orange border, triangle, dashed line        | At least 1 % errors, or at least 1.5 times slower than before       |
-| "Errors start here", "Slowdown starts here" | This service has the problem and no service that it calls has it    |
-| Arrow up                                    | More errors or a higher latency than before                         |
-| Tag, circle of arrows, flame, bell          | New version, container restart, out-of-memory restart, firing alert |
-| Person                                      | Calls from clients that do not send traces, such as browsers        |
-| Wide line                                   | More calls                                                          |
-| Shade of a group                            | Its level: the outer group is the darkest                           |
+| You see                                     | Meaning                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Red border and circle                       | At least 5 % errors, or at least 3 times slower than before                          |
+| Orange border, triangle, dashed line        | At least 1 % errors, or at least 1.5 times slower than before                        |
+| "Errors start here", "Slowdown starts here" | This service has the problem and no service that it calls has it                     |
+| Arrow up                                    | More errors or a higher latency than before                                          |
+| Tag, circle of arrows, flame, bell          | New version, container restart, out-of-memory restart, firing alert                  |
+| Person                                      | Calls from clients that do not send traces, such as browsers without instrumentation |
+| Wide line                                   | More calls                                                                           |
+| Shade of a group                            | Its level: the outer group is the darkest                                            |
 
 With few requests, a few failed calls look like a problem. So a service with fewer than 1 request per second gets a color only if most of its requests fail: at least 50 %, and at least 20 requests in the last 5 minutes. The last 5 minutes and the average must both reach the limit of 1 request per second. For a small system, set a lower limit in the panel option "Ignore problems below". With 0, the map marks all services.
 
@@ -25,6 +25,7 @@ Calls go from left to right, or from top to bottom. The map uses the direction i
 
 - Databases and external hosts are in the last column. A database in the open group of its namespace stays in this group.
 - An entry point, for example a gateway, is in the first column. Clients without traces are in their own column before it.
+- Web pages and mobile apps with traces are in the column of the clients too, because they do not run in the cluster. The card shows "Browser" or "Mobile app", and the group of the service. Give the code of a page another `service.name` than its web server. With the same name, the map shows both as one service in the group.
 - With several outer groups, for example two clusters, a service in an outer group stays in the box of that group. Its first or last column is then the first or last column of the box, not of the map.
 - A group with one service does not have a box. The card shows the name of the group below the name of the service.
 - If one outer group contains the complete map, for example the only cluster, the map does not draw a box for it. The side panel shows its name. The same applies to several levels, for example one environment with one cluster. On a very large map, such a group starts closed. Then it has a box, so that you can close it again.

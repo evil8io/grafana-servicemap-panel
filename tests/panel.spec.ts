@@ -52,6 +52,17 @@ test.describe('demo shop', () => {
     expect(await lines.count()).toBeGreaterThanOrEqual(count * 0.8);
   });
 
+  test('shows the code of the web pages as a client outside of the groups', async ({ page }) => {
+    const browser = page.getByRole('button', { name: /^shop-pages, Browser, prod-eu \/ storefront/ });
+    await expect(browser).toBeAttached();
+    await page
+      .getByRole('button', { name: /^Open storefront/ })
+      .first()
+      .click();
+    await expect(page.getByRole('button', { name: /^Close storefront/ }).first()).toBeAttached();
+    await expect(browser).toBeAttached();
+  });
+
   test('shows the services as a list', async ({ page }) => {
     await page.getByRole('radio', { name: 'List' }).check({ force: true });
     await page

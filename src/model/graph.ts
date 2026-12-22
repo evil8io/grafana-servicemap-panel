@@ -6,6 +6,7 @@ import {
   Group,
   GroupState,
   Identity,
+  Device,
   Kind,
   Marks,
   Origin,
@@ -46,6 +47,7 @@ const KIND_GROUP: Partial<Record<Kind, string>> = {
   broker: 'Message brokers',
   external: 'External hosts',
 };
+export const DEVICE_TEXT: Record<Device, string> = { browser: 'Browser', mobile: 'Mobile app' };
 const KIND_WORDS: Partial<Record<Kind, string>> = {
   client: 'clients',
   database: 'databases',
@@ -865,12 +867,16 @@ export function members(graph: ServiceGraph, id: string): string[] {
   return [...group.services, ...group.groups.flatMap((g) => members(graph, g))];
 }
 
+/** The services that the map draws in the box of the group or in its closed card. */
+const drawnMembers = (graph: ServiceGraph, id: string) =>
+  members(graph, id).filter((s) => !graph.services.get(s)!.device);
+
 /** The card or the box that shows a group. A group with one service does not have a box, so the service shows it. */
 export function shownAs(graph: ServiceGraph, visible: VisibleGraph, group: string): string | undefined {
   if (visible.open.has(group) || visible.cards.has(group)) {
     return group;
   }
-  const ids = graph.groups.has(group) ? members(graph, group) : [];
+  const ids = graph.groups.has(group) ? drawnMembers(graph, group) : [];
   return ids.length === 1 && visible.cards.has(ids[0]) ? ids[0] : undefined;
 }
 
@@ -879,7 +885,7 @@ function closedDepth(graph: ServiceGraph, collapseAbove: number): number {
   if (graph.services.size <= collapseAbove) {
     return Infinity;
   }
-  const sizes = new Map([...graph.groups.keys()].map((id) => [id, members(graph, id).length]));
+  const sizes = new Map([...graph.groups.keys()].map((id) => [id, drawnMembers(graph, id).length]));
   const count = (depth: number): number => {
     const visit = (g: Group): number =>
       g.depth >= depth && (sizes.get(g.id) ?? 0) > 1
@@ -918,13 +924,15 @@ export function buildVisibleGraph(
       .map((id) => graph.groups.get(id)!.title)
       .filter((title) => title !== name)
       .join(' / ');
+  const placeOfService = (s: Service, parent: string) =>
+    [s.device ? DEVICE_TEXT[s.device] : '', placeOf(s.path, parent, s.name)].filter(Boolean).join(', ');
   const addCard = (id: string, parent: string) => {
     const s = graph.services.get(id)!;
     cards.set(id, {
       ...s,
       title: s.name,
       subtitle: s.namespace,
-      place: placeOf(s.path, parent, s.name),
+      place: placeOfService(s, parent),
       parent,
       size: 1,
       failing: 0,
@@ -938,7 +946,7 @@ export function buildVisibleGraph(
     cardOf.set(id, id);
   };
   const visit = (group: Group, parent: string) => {
-    const ids = members(graph, group.id);
+    const ids = drawnMembers(graph, group.id);
     if (ids.length < 2) {
       ids.forEach((id) => addCard(id, parent));
       return;
@@ -950,7 +958,7 @@ export function buildVisibleGraph(
       if (box) {
         open.set(box, ids.length);
       }
-      group.services.forEach((id) => addCard(id, box));
+      group.services.filter((id) => ids.includes(id)).forEach((id) => addCard(id, box));
       group.groups.forEach((g) => visit(graph.groups.get(g)!, box));
       return;
     }
@@ -990,7 +998,7 @@ export function buildVisibleGraph(
     ids.forEach((id) => cardOf.set(id, group.id));
   };
   [...graph.groups.values()].filter((g) => !g.parent).forEach((g) => visit(g, ''));
-  graph.services.forEach((s) => !s.path.length && addCard(s.id, ''));
+  graph.services.forEach((s) => (s.device || !s.path.length) && addCard(s.id, ''));
 
   const edges = new Map<string, EdgeData>();
   graph.calls.forEach((call) => {
@@ -1048,11 +1056,10 @@ export function buildVisibleGraph(
     const card = cards.get(id);
     if (card) {
       card.parent = '';
-      card.place = placeOf(
-        card.kind === 'group' ? pathOf(graph, id).slice(0, -1) : graph.services.get(id)!.path,
-        '',
-        card.title
-      );
+      card.place =
+        card.kind === 'group'
+          ? placeOf(pathOf(graph, id).slice(0, -1), '', card.title)
+          : placeOfService(graph.services.get(id)!, '');
     }
   });
   return { ...drawn, onlyOuter, loose, ...columnsOf(graph, drawn) };

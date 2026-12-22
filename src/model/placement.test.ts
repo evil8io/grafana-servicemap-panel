@@ -1,6 +1,7 @@
 import { Marks, VisibleGraph } from '../types';
 import { buildServiceGraph, buildVisibleGraph, NO_TABLES, Row, shownAs } from './graph';
 import { gridOf, gridWidth } from './placement';
+import { withDevices } from './marks';
 import { focusOn } from './scope';
 
 const limits = { warning: 1, critical: 5, slow: 1.5, verySlow: 3 };
@@ -54,6 +55,91 @@ describe('a group with one service', () => {
     expect(shownAs(graph, visible, id('shop'))).toBe(id('shop'));
     expect(shownAs(graph, visible, id('eu'))).toBeUndefined();
     expect(shownAs(graph, visible, 'unknown')).toBeUndefined();
+  });
+});
+
+describe('a browser', () => {
+  const calls = [
+    row('eu/shop/app', 'eu/edge/gateway'),
+    ...['web', 'cart', 'api'].map((x) => row('eu/edge/gateway', `eu/shop/${x}`)),
+    row('eu/shop/web', 'eu/shop/cart'),
+  ];
+  const language = (telemetry_sdk_language: string, os_name = ''): Row => ({
+    job: 'shop/app',
+    cluster: 'eu',
+    telemetry_sdk_language,
+    os_name,
+    value: 1,
+  });
+  const draw = (total: Row[], state = new Map<string, boolean>(), info = [language('webjs')]) => {
+    const graph = withDevices(build(total), info);
+    return { graph, visible: buildVisibleGraph(graph, state, 100, limits) };
+  };
+
+  it('is a client outside of the box of its namespace', () => {
+    const { visible } = draw(calls);
+    expect(card(visible, 'app')).toMatchObject({ parent: '', place: 'Browser, shop' });
+    expect(titles(visible, visible.clients)).toEqual(['app']);
+    expect(titles(visible, visible.first)).toEqual(['gateway']);
+    expect([...visible.open.values()]).toEqual([3]);
+  });
+
+  it('stays visible when its namespace is closed', () => {
+    const { graph } = draw(calls);
+    const shop = [...graph.groups.values()].find((g) => g.title === 'shop')!.id;
+    const { visible } = draw(calls, new Map([[shop, false]]));
+    expect(visible.cards.get(shop)!.size).toBe(3);
+    expect(card(visible, 'app').parent).toBe('');
+  });
+
+  const devices = ({ graph }: ReturnType<typeof draw>) =>
+    [...graph.services.values()].filter((s) => s.device).map((s) => graph.groups.get(s.path[0])!.title);
+
+  it('is not a service of the same name in another cluster', () => {
+    expect(devices(draw([...calls, row('us/shop/app', 'us/edge/gateway')]))).toEqual(['eu']);
+  });
+
+  it('is not a service that gets calls', () => {
+    expect(devices(draw([...calls, row('eu/edge/gateway', 'eu/shop/app')]))).toEqual([]);
+  });
+
+  it('is not a web server that has the same name as the code of its pages', () => {
+    expect(devices(draw(calls, undefined, [language('webjs'), language('nodejs')]))).toEqual([]);
+    expect(devices(draw(calls, undefined, [language('nodejs')]))).toEqual([]);
+    expect(devices(draw(calls, undefined, [language('')]))).toEqual([]);
+  });
+
+  it.each([
+    ['java', 'Android', 'Mobile app, shop'],
+    ['kotlin', 'Android', 'Mobile app, shop'],
+    ['swift', 'iOS', 'Mobile app, shop'],
+    ['swift', 'iPadOS', 'Mobile app, shop'],
+    ['webjs', 'Android', 'Mobile app, shop'],
+    ['dart', '', 'Mobile app, shop'],
+    ['webjs', '', 'Browser, shop'],
+    ['java', 'Ubuntu', ''],
+    ['swift', '', ''],
+  ])('with the language "%s" on "%s" has the text "%s"', (name, system, place) => {
+    const { visible } = draw(calls, undefined, [language(name, system)]);
+    expect(card(visible, 'app').place).toBe(place);
+    expect(titles(visible, visible.clients)).toEqual(place ? ['app'] : []);
+  });
+
+  it('is a mobile app when it is also a web page', () => {
+    const { visible } = draw(calls, undefined, [language('webjs'), language('dart')]);
+    expect(card(visible, 'app').place).toBe('Mobile app, shop');
+  });
+
+  it('shows its cluster when the map has two clusters', () => {
+    const { visible } = draw([...calls, row('us/x/y', 'us/x/z')]);
+    expect(card(visible, 'app')).toMatchObject({ parent: '', place: 'Browser, eu / shop' });
+  });
+
+  it('leaves one card for a namespace with one other service', () => {
+    const { graph, visible } = draw([row('eu/shop/app', 'eu/shop/web'), row('eu/shop/web', 'eu/pay/api')]);
+    const shop = [...graph.groups.values()].find((g) => g.title === 'shop')!.id;
+    expect(visible.open.size).toBe(0);
+    expect(shownAs(graph, visible, shop)).toBe(card(visible, 'web').id);
   });
 });
 

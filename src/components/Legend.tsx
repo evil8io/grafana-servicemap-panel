@@ -36,7 +36,7 @@ export function Legend({ limits, onClose }: { limits: Limits; onClose: () => voi
     icon(EVENT_ICON.restart, 'Container restart', eventColor(theme, 'restart')),
     icon(EVENT_ICON.oom, 'Out-of-memory restart', eventColor(theme, 'oom')),
     icon('bell', 'Firing alert', problemText(theme, 3)),
-    icon('user', 'Calls from clients that do not send traces, such as browsers'),
+    icon('user', 'Calls from clients that do not send traces, such as browsers without instrumentation'),
   ];
   return (
     <div className={s.legend} role="dialog" aria-label="Legend">

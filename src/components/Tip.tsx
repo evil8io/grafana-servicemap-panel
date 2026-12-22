@@ -6,7 +6,7 @@ import { summarize } from '../model/events';
 import { errorLevel, Limits, slowLevel } from '../model/graph';
 import { CardData, EdgeData, ServiceGraph, Stats, VisibleGraph } from '../types';
 import { latencyText, rateText, shareText, slowerText } from './format';
-import { KIND_TEXT } from './SidePanel';
+import { kindText } from './SidePanel';
 import { problemText } from './theme';
 
 export interface Hover {
@@ -45,7 +45,7 @@ export function Tip({
     : [edge!.source, edge!.target].map((id) => fullName(visible.cards.get(id), graph)).join(' → ');
   const change = (card ?? edge)!.change;
   const sub = [
-    card?.kind === 'group' ? `Click to open the group` : card ? (KIND_TEXT[card.kind as 'host'] ?? card.subtitle) : '',
+    card?.kind === 'group' ? `Click to open the group` : card ? (kindText(card) ?? card.subtitle) : '',
     change?.isNew ? 'New since the previous period' : '',
     (change?.slower ?? 1) > 1 ? `${slowerText(change)} slower than before` : '',
     ...(card ? markTexts(card) : []),

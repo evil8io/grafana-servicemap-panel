@@ -22,6 +22,7 @@ const CLUSTERS = {
 
 // name, namespace, language, team, cost center, only cluster (optional)
 const SERVICES = [
+  ['shop-pages', 'storefront', 'webjs', 'team-web', 'cc-1002'],
   ['api-gateway', 'storefront', 'go', 'team-edge', 'cc-1001'],
   ['web-frontend', 'storefront', 'nodejs', 'team-web', 'cc-1002'],
   ['session-service', 'storefront', 'java', 'team-web', 'cc-1002'],
@@ -589,11 +590,13 @@ function runCall(tr, parent, inst, call, t, depth) {
 }
 
 // Builds one trace from a root handler and returns the instances that got spans.
-function buildTrace(cluster, rootKey) {
+function buildTrace(cluster, rootKey, fromBrowser = false) {
   const inst = instances[`${cluster}/${H[rootKey].svc}`];
   // The traces of the consumers start after this one, because the loop below sets the time of all new spans.
   const tr = { traceId: hex(16), touched: new Set(), next: [] };
-  const res = runHandler(tr, null, inst, H[rootKey], 0, 0);
+  const res = fromBrowser
+    ? runCall(tr, null, instances[`${cluster}/shop-pages`], { h: rootKey }, 0, 0)
+    : runHandler(tr, null, inst, H[rootKey], 0, 0);
   const now = BigInt(Date.now()) * 1000000n;
   const shift = now - BigInt(Math.round(res.end * 1e6));
   for (const i of tr.touched) {
@@ -722,7 +725,7 @@ function flushKubeMetrics() {
       ...more,
     }).map(([k, v]) => attr(k, v)),
   });
-  const all = Object.values(instances);
+  const all = Object.values(instances).filter((i) => i.attrs['telemetry.sdk.language'] !== 'webjs');
   const brokers = Object.values(MSG).filter((m) => m.broker);
   const service = (cluster, { broker, ns }) => ({
     asDouble: 1,
@@ -782,7 +785,8 @@ setInterval(() => {
   carry += (TPS * TICK) / 1000;
   while (carry >= 1) {
     carry--;
-    buildTrace(pickCluster(), pickScenario());
+    // The other calls are from clients that do not send spans.
+    buildTrace(pickCluster(), pickScenario(), Math.random() < 0.5);
   }
   extraCarry += (EXTRA_TPS * TICK) / 1000;
   while (extraCarry >= 1) {

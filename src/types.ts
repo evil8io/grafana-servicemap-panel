@@ -137,6 +137,8 @@ export interface Identity {
   other?: Record<string, string>;
 }
 
+export type Device = 'browser' | 'mobile';
+
 export interface Service extends Stats {
   id: string;
   name: string;
@@ -156,6 +158,8 @@ export interface Service extends Stats {
    * other traces, without the errors of its callers.
    */
   calledAsDatabase?: boolean;
+  /** The service runs on the device of a user. It is outside of the cluster, also when its labels contain a cluster. */
+  device?: Device;
   change?: Change;
   /** The complete time range, when the other values are from the last minutes. */
   average?: Stats;
@@ -230,6 +234,7 @@ export interface CardData extends Stats {
   place: string;
   kind: Kind | 'group';
   calledAsDatabase?: boolean;
+  device?: Device;
   /** The kind of all services in a closed group. It is "service" for a group with more than one kind. */
   groupKind?: Kind;
   /** The group with a box around the card, or an empty text. */
@@ -268,7 +273,7 @@ export interface VisibleGraph {
   onlyOuter: string[];
   /** The cards and the open groups without a line. They are in a grid below the map. */
   loose: string[];
-  /** The clients without spans. They are in their own column before the first column. */
+  /** The clients without spans, the browsers, and the mobile apps. They are in their own column before the first column. */
   clients: string[];
   /** The cards in the first and the last column. */
   first: string[];

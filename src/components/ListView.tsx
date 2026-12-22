@@ -6,7 +6,7 @@ import { summarize } from '../model/events';
 import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
 import { Logos } from '../model/logos';
 import { Marks, Service, ServiceGraph } from '../types';
-import { ICONS, MiddleText, originText } from './Elements';
+import { iconOf, MiddleText, originText } from './Elements';
 import { Logo } from './Logo';
 import { latencyText, rateText, shareText, slowerText } from './format';
 import { EVENT_ICON, eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
@@ -99,7 +99,7 @@ export function ListView(props: Props) {
             aria-current={r.id === selected || undefined}
             onClick={() => onSelect(r.id)}
           >
-            <Logo name={logos.get(r.id)} icon={ICONS[r.service.kind]} size={logos.has(r.id) ? 18 : 16} />
+            <Logo name={logos.get(r.id)} icon={iconOf(r.service)} size={logos.has(r.id) ? 18 : 16} />
             <span className={s.text} style={{ maxWidth: names * 0.6 }} title={r.name}>
               <MiddleText text={r.name} />
             </span>

@@ -4,7 +4,7 @@ import { GrafanaTheme2 } from '@grafana/data';
 import { Icon, IconName, useStyles2, useTheme2 } from '@grafana/ui';
 import { EdgeProps, Handle, NodeProps, Position, ViewportStore, useViewportStore } from '@xyflow/react';
 import { errorLevel, Limits, slowLevel } from '../model/graph';
-import { CardData, EdgeData, Marks } from '../types';
+import { CardData, Device, EdgeData, Marks } from '../types';
 import { latencyText, shareText, shortRate, slowerText } from './format';
 import { Logo } from './Logo';
 import {
@@ -18,7 +18,7 @@ import {
   problemText,
 } from './theme';
 
-export const ICONS: Record<CardData['kind'], IconName> = {
+const ICONS: Record<CardData['kind'], IconName> = {
   service: 'cube',
   host: 'cube',
   client: 'user',
@@ -27,6 +27,10 @@ export const ICONS: Record<CardData['kind'], IconName> = {
   external: 'globe',
   group: 'layer-group',
 };
+
+const DEVICE_ICONS: Record<Device, IconName> = { browser: 'browser-alt', mobile: 'mobile-android' };
+export const iconOf = (x: Pick<CardData, 'kind' | 'device' | 'calledAsDatabase'>): IconName =>
+  x.device ? DEVICE_ICONS[x.device] : ICONS[x.calledAsDatabase ? 'database' : x.kind];
 
 /** Below this zoom, a card shows only its name, in a larger size. */
 export const FAR_ZOOM = 0.7;
@@ -148,7 +152,7 @@ export const Card = memo(function Card({ data }: NodeProps) {
         <span className={s.logo} style={{ color: focused ? theme.colors.primary.text : theme.colors.text.secondary }}>
           <Logo
             name={focused ? undefined : logo}
-            icon={focused ? 'crosshair' : ICONS[card.calledAsDatabase ? 'database' : card.kind]}
+            icon={focused ? 'crosshair' : iconOf(card)}
             size={logo && !focused ? 20 : 16}
           />
         </span>
