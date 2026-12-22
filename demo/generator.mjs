@@ -166,6 +166,8 @@ const DBS = {
     err: 0,
     w: [0.2, 2],
   },
+  // The client does not send an address, so Tempo has only the type as the name.
+  memcached: { system: 'memcached', op: 'get', err: 0, w: [0.1, 1] },
 };
 const EXT = {
   stripe: { host: 'api.stripe.example', method: 'POST', path: '/v1/charges', err: 0.03, w: [60, 260] },
@@ -182,6 +184,8 @@ const DNS = {
 };
 const MSG = {
   ordersCreated: { system: 'kafka', topic: 'orders.created', consumer: 'ordersConsume' },
+  // The message does not contain the trace ID, so the consumer starts its own trace.
+  userLogin: { system: 'nats', topic: 'user.login', consumer: 'loginConsume', broker: 'nats', ns: 'platform' },
 };
 
 // ---- Handlers (the server side of a call) ----
@@ -202,7 +206,7 @@ const H = {
   gwStream: http('api-gateway', 'GET', '/api/events/stream', { calls: [{ h: 'streamServe' }] }),
 
   webHome: http('web-frontend', 'GET', '/page/home', { work: [5, 25], calls: [{ h: 'sessionGet' }, { h: 'catList' }] }),
-  sessionGet: http('session-service', 'GET', '/sessions/{id}', { calls: [{ db: 'redis' }] }),
+  sessionGet: http('session-service', 'GET', '/sessions/{id}', { calls: [{ db: 'redis' }, { db: 'memcached' }] }),
 
   catList: http('catalog-service', 'GET', '/products', {
     work: [2, 8],
@@ -224,7 +228,7 @@ const H = {
   priceReorder: http('pricing-service', 'GET', '/prices/reorder', { work: [1, 4] }),
   searchQuery: http('search-service', 'GET', '/search', {
     work: [3, 15],
-    calls: [{ db: 'opensearch' }, { h: 'catBatch', p: 0.6 }],
+    calls: [{ db: 'memcached' }, { db: 'opensearch' }, { h: 'catBatch', p: 0.6 }],
   }),
   recoList: http('recommendation-service', 'GET', '/recommendations', { work: [5, 30], calls: [{ h: 'catBatch' }] }),
   repSales: http('reporting-service', 'GET', '/reports/sales', { work: [10, 80], calls: [{ db: 'warehouseDb' }] }),
@@ -261,8 +265,17 @@ const H = {
 
   authLogin: http('auth-service', 'POST', '/auth/login', {
     work: [5, 20],
-    calls: [{ h: 'userGet' }, { h: 'authValidate' }],
+    calls: [{ h: 'userGet' }, { h: 'authValidate' }, { msg: 'userLogin' }],
   }),
+  loginConsume: {
+    svc: 'user-service',
+    proto: 'consumer',
+    system: 'nats',
+    topic: 'user.login',
+    broker: 'nats',
+    work: [2, 8],
+    calls: [{ db: 'usersDb' }],
+  },
   // auth-service calls itself.
   authValidate: http('auth-service', 'POST', '/auth/validate', { work: [1, 4], calls: [{ db: 'redis' }] }),
   userGet: http('user-service', 'GET', '/users/{id}', { calls: [{ db: 'usersDb' }] }),
@@ -418,9 +431,12 @@ function runHandler(tr, parent, inst, h, t0, depth) {
       errMsg = errType;
     }
   } else if (h.proto === 'consumer') {
-    attrs['messaging.system'] = 'kafka';
+    attrs['messaging.system'] = h.system ?? 'kafka';
     attrs['messaging.destination.name'] = h.topic;
     attrs['messaging.operation.type'] = 'process';
+    if (h.broker) {
+      attrs['peer.service'] = h.broker;
+    }
   }
   if (errType) {
     attrs['error.type'] = errType;
@@ -494,19 +510,23 @@ function runCall(tr, parent, inst, call, t, depth) {
     const failed = Math.random() < d.err;
     const end = t + lat(d.w);
     addSpan(tr, inst, {
-      name: `${d.op} ${d.ns}`,
+      name: d.host ? `${d.op} ${d.ns}` : d.op,
       kind: KIND.CLIENT,
       parent,
       start: t,
       end,
       attrs: {
         'db.system.name': d.system,
-        'db.namespace': d.ns,
         'db.operation.name': d.op,
-        'db.query.text':
-          d.op === 'INSERT' ? `INSERT INTO ${d.ns} VALUES ($1, $2, $3)` : `${d.op} * FROM ${d.ns} WHERE id = $1`,
-        'server.address': d.host,
-        'server.port': d.port,
+        ...(d.host
+          ? {
+              'db.namespace': d.ns,
+              'db.query.text':
+                d.op === 'INSERT' ? `INSERT INTO ${d.ns} VALUES ($1, $2, $3)` : `${d.op} * FROM ${d.ns} WHERE id = $1`,
+              'server.address': d.host,
+              'server.port': d.port,
+            }
+          : {}),
         ...(failed ? { 'error.type': 'timeout' } : {}),
       },
       error: failed,
@@ -551,8 +571,13 @@ function runCall(tr, parent, inst, call, t, depth) {
         'messaging.system': m.system,
         'messaging.destination.name': m.topic,
         'messaging.operation.type': 'send',
+        ...(m.broker ? { 'server.address': `${m.broker}.${m.ns}.svc.cluster.local`, 'server.port': 4222 } : {}),
       },
     });
+    if (m.broker) {
+      tr.next.push([inst.cluster, m.consumer]);
+      return { end: pEnd, failed: false };
+    }
     const h = H[m.consumer];
     const consumer = instances[`${inst.cluster}/${h.svc}`];
     if (consumer) {
@@ -566,7 +591,8 @@ function runCall(tr, parent, inst, call, t, depth) {
 // Builds one trace from a root handler and returns the instances that got spans.
 function buildTrace(cluster, rootKey) {
   const inst = instances[`${cluster}/${H[rootKey].svc}`];
-  const tr = { traceId: hex(16), touched: new Set() };
+  // The traces of the consumers start after this one, because the loop below sets the time of all new spans.
+  const tr = { traceId: hex(16), touched: new Set(), next: [] };
   const res = runHandler(tr, null, inst, H[rootKey], 0, 0);
   const now = BigInt(Date.now()) * 1000000n;
   const shift = now - BigInt(Math.round(res.end * 1e6));
@@ -585,6 +611,7 @@ function buildTrace(cluster, rootKey) {
       }
     }
   }
+  tr.next.forEach(([c, key]) => buildTrace(c, key));
 }
 
 // ---- Traffic ----
@@ -679,7 +706,7 @@ function flushLogs() {
   return resourceLogs.length ? send('logs', { resourceLogs }) : undefined;
 }
 
-// The same metrics as kube-state-metrics, for the restarts of the pods.
+// The same metrics as kube-state-metrics, for the restarts of the pods and the namespace of the message broker.
 const started = String(BigInt(Date.now()) * 1000000n);
 function flushKubeMetrics() {
   const timeUnixNano = String(BigInt(Date.now()) * 1000000n);
@@ -696,7 +723,22 @@ function flushKubeMetrics() {
     }).map(([k, v]) => attr(k, v)),
   });
   const all = Object.values(instances);
+  const brokers = Object.values(MSG).filter((m) => m.broker);
+  const service = (cluster, { broker, ns }) => ({
+    asDouble: 1,
+    timeUnixNano,
+    attributes: Object.entries({
+      namespace: ns,
+      service: broker,
+      cluster_ip: '10.100.0.42',
+      'k8s.cluster.name': cluster,
+    }).map(([k, v]) => attr(k, v)),
+  });
   const metrics = [
+    {
+      name: 'kube_service_info',
+      gauge: { dataPoints: clusterNames.flatMap((c) => brokers.map((m) => service(c, m))) },
+    },
     {
       name: 'kube_pod_container_status_restarts_total',
       sum: { aggregationTemporality: 2, isMonotonic: true, dataPoints: all.map((i) => point(i, i.restarts)) },
