@@ -208,23 +208,29 @@ export interface PlaneProps extends Record<string, unknown> {
   label: string;
   size: number;
   nested: boolean;
+  /** The number of groups around this group. */
+  depth: number;
   onToggle: () => void;
 }
 
 export const Plane = memo(function Plane({ data }: NodeProps) {
+  const p = data as PlaneProps;
   const s = useStyles2(styles);
-  return <div className={cx(s.plane, (data as PlaneProps).nested && s.outer)} />;
+  const theme = useTheme2();
+  return <div className={s.plane} style={p.nested ? { background: outerPlaneColor(theme, p.depth) } : undefined} />;
 });
 
 export const PlaneTitle = memo(function PlaneTitle({ data }: NodeProps) {
   const p = data as PlaneProps;
   const s = useStyles2(styles);
+  const theme = useTheme2();
   const far = useViewportStore(isFar);
   const many = p.size > 1;
   return (
     <button
       type="button"
-      className={cx(s.header, p.nested && s.outerHeader, far && s.headerFar, 'nopan')}
+      className={cx(s.header, far && s.headerFar, 'nopan')}
+      style={p.nested ? { background: outerPlaneColor(theme, p.depth) } : undefined}
       disabled={!many}
       data-group={p.id}
       onClick={p.onToggle}
@@ -430,7 +436,6 @@ const styles = (theme: GrafanaTheme2) => ({
   strong: css({ fontWeight: 600 }),
   // The lines of the calls look like borders, so a group does not have a border.
   plane: css({ width: '100%', height: '100%', borderRadius: 6, background: planeColor(theme) }),
-  outer: css({ background: outerPlaneColor(theme) }),
   header: css({
     pointerEvents: 'all',
     display: 'flex',
@@ -448,7 +453,6 @@ const styles = (theme: GrafanaTheme2) => ({
     '&:not(:disabled):hover': { color: theme.colors.text.primary },
   }),
   headerFar: css({ fontSize: 18, lineHeight: '22px' }),
-  outerHeader: css({ background: outerPlaneColor(theme) }),
   planeTitle: css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   count: css({ fontWeight: 400, marginLeft: 4 }),
 });

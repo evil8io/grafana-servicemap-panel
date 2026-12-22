@@ -23,8 +23,16 @@ export const problemFill = (theme: GrafanaTheme2, level: number) =>
   level === 3 ? theme.colors.error.main : theme.isDark ? '#a35200' : '#8a4600';
 
 export const planeColor = (theme: GrafanaTheme2) => (theme.isDark ? theme.colors.background.secondary : '#eceef1');
+/** From the outer group to the inner group. A deeper group has the last colour. */
+const OUTER_PLANES = {
+  dark: ['#182034', '#212e4a', '#2b3b5e'],
+  light: ['#cfdcf2', '#e0e9f8', '#eff4fc'],
+};
 /** A group that contains other groups. */
-export const outerPlaneColor = (theme: GrafanaTheme2) => (theme.isDark ? '#1b2333' : '#dde6f5');
+export const outerPlaneColor = (theme: GrafanaTheme2, depth: number) => {
+  const colors = OUTER_PLANES[theme.isDark ? 'dark' : 'light'];
+  return colors[Math.min(depth, colors.length - 1)];
+};
 
 export const eventColor = (theme: GrafanaTheme2, kind: EventKind) =>
   theme.visualization.getColorByName(kind === 'version' ? 'blue' : kind === 'oom' ? 'red' : 'orange');

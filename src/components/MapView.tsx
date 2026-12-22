@@ -360,6 +360,7 @@ export function MapView(props: Props) {
           label: g.label,
           size: count,
           nested: !!g.groups.length,
+          depth: g.depth,
           onToggle: () => onToggle(id, false),
         };
         const plane: Node = {
