@@ -4,7 +4,8 @@ import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Button, Combobox, FilterInput, IconButton, MultiCombobox, RadioButtonGroup, useStyles2 } from '@grafana/ui';
 import { labelValues, Source } from '../data/api';
 import { PREFIX } from '../model/promql';
-import { Compare, Direction, Filter, FocusDirection, Operator, Values, View } from '../types';
+import { FocusChoice } from '../model/scope';
+import { Causes, Compare, Direction, Filter, FocusDirection, Operator, Values, View } from '../types';
 
 const OPERATORS: Operator[] = ['=', '!=', '=~', '!~'];
 const COMPARE: Array<{ value: Compare; label: string; description?: string }> = [
@@ -22,24 +23,29 @@ const FOCUS: Array<{ value: FocusDirection; label: string }> = [
   { value: 'callees', label: 'Only callees' },
 ];
 const STEPS = [
+  { value: 0, label: 'All steps' },
   { value: 1, label: '1 step' },
   { value: 2, label: '2 steps' },
   { value: 3, label: '3 steps' },
-  { value: 0, label: 'All steps' },
 ];
+
+/** The distance between the top of the button "View" and its menu. */
+const MENU_OFFSET = 36;
 
 interface Props {
   /** A small panel shows only the search. A button shows the other controls. */
   compact: boolean;
+  /** The height of the panel. */
+  height: number;
   source?: Source;
   range: TimeRange;
   view: View;
   /** The names in the metrics, by their normal form. */
   labels: Map<string, string>;
+  /** The name in the focus that the map does not have. */
   focusName?: string;
-  /** The service in the focus and the other services, or one service of each namespace. */
-  focusId?: string;
-  focusOptions: Array<{ value: string; label: string; description?: string }>;
+  focusChoice?: string;
+  focusOptions: FocusChoice[];
   /** The number of services near the focus that are not in the same traces. It is undefined without a search in the traces. */
   hidden?: number;
   /** The number of services that match the search. */
@@ -56,12 +62,13 @@ interface Props {
 
 export function Toolbar({
   compact,
+  height,
   source,
   range,
   view,
   labels,
   focusName,
-  focusId,
+  focusChoice,
   focusOptions,
   hidden,
   found,
@@ -76,6 +83,7 @@ export function Toolbar({
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [menuTop, setMenuTop] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) {
@@ -149,6 +157,29 @@ export function Toolbar({
           onChange={(o) => onChange({ compare: o.value })}
         />
       </Field>
+      <Field label="Look here first">
+        <RadioButtonGroup<Causes>
+          fullWidth
+          options={[
+            { value: 'focus', label: 'Follow the focus', description: 'Only problems of the services in the focus' },
+            { value: 'all', label: 'All services' },
+            { value: 'off', label: 'Off' },
+          ]}
+          value={view.causes}
+          onChange={(causes) => onChange({ causes })}
+        />
+      </Field>
+      <Field label='Labels such as "Errors start here"'>
+        <RadioButtonGroup<boolean>
+          fullWidth
+          options={[
+            { value: true, label: 'On' },
+            { value: false, label: 'Off' },
+          ]}
+          value={view.causeLabels}
+          onChange={(causeLabels) => onChange({ causeLabels })}
+        />
+      </Field>
     </>
   );
   const filters = (
@@ -189,20 +220,28 @@ export function Toolbar({
       >
         Only problems
       </Button>
+      <Combobox
+        width={focus ? 32 : 20}
+        aria-label="Focus"
+        prefixIcon="crosshair"
+        placeholder={focusName ?? 'Focus on'}
+        options={focusOptions.map(({ groupLabel, ...o }) => ({
+          ...o,
+          group: groupLabel ? title(groupLabel) : 'service',
+        }))}
+        value={focusChoice ?? null}
+        onChange={(o) =>
+          onChange({
+            focus: {
+              ...JSON.parse(o.value),
+              steps: focus?.steps ?? 0,
+              ...(focus?.direction && { direction: focus.direction }),
+            },
+          })
+        }
+      />
       {focus && (
         <span className={s.chip}>
-          Focus{focus.namespace ? ' on namespace' : ''}
-          <Combobox
-            width={28}
-            aria-label={focus.namespace ? 'Namespace in the focus' : 'Service in the focus'}
-            placeholder={focusName ?? 'Select a service'}
-            options={focusOptions}
-            value={focusId ?? null}
-            onChange={(o) => {
-              const { job, mixed, ...rest } = focus;
-              onChange({ focus: { ...rest, id: o.value } });
-            }}
-          />
           <Combobox
             width={24}
             aria-label="Direction of the focus"
@@ -212,7 +251,7 @@ export function Toolbar({
           />
           <Combobox
             width={14}
-            aria-label="Steps around the service"
+            aria-label="Steps around the focus"
             options={STEPS}
             value={focus.steps}
             onChange={(o) => onChange({ focus: { ...focus, steps: o.value } })}
@@ -288,43 +327,48 @@ export function Toolbar({
         />
       )}
       {!compact && filters}
-      <span className={s.space} />
-      <RadioButtonGroup<View['mode']>
-        options={[
-          { value: 'map', icon: 'sitemap', description: 'Map', ariaLabel: 'Map' },
-          { value: 'list', icon: 'list-ul', description: 'List', ariaLabel: 'List' },
-        ]}
-        value={view.mode}
-        onChange={(mode) => onChange({ mode })}
-      />
-      <div ref={menuRef} className={s.menuParent}>
-        <Button
-          variant="secondary"
-          icon="sliders-v-alt"
-          aria-label="View"
-          aria-expanded={menu}
-          tooltip={compact ? 'View' : undefined}
-          onClick={() => setMenu(!menu)}
-        >
-          {compact ? undefined : 'View'}
-        </Button>
-        {menu && (
-          <div
-            className={s.menu}
-            role="dialog"
+      <div className={s.end}>
+        <RadioButtonGroup<View['mode']>
+          options={[
+            { value: 'map', icon: 'sitemap', description: 'Map', ariaLabel: 'Map' },
+            { value: 'list', icon: 'list-ul', description: 'List', ariaLabel: 'List' },
+          ]}
+          value={view.mode}
+          onChange={(mode) => onChange({ mode })}
+        />
+        <div ref={menuRef} className={s.menuParent}>
+          <Button
+            variant="secondary"
+            icon="sliders-v-alt"
             aria-label="View"
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.stopPropagation();
-                setMenu(false);
-              }
+            aria-expanded={menu}
+            tooltip={compact ? 'View' : undefined}
+            onClick={() => {
+              setMenuTop((menuRef.current?.offsetTop ?? 0) + MENU_OFFSET);
+              setMenu(!menu);
             }}
           >
-            {settings}
-          </div>
-        )}
+            {compact ? undefined : 'View'}
+          </Button>
+          {menu && (
+            <div
+              className={s.menu}
+              role="dialog"
+              style={{ maxHeight: height - menuTop }}
+              aria-label="View"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setMenu(false);
+                }
+              }}
+            >
+              {settings}
+            </div>
+          )}
+        </div>
+        {explain}
       </div>
-      {explain}
       {compact && open && <div className={s.popover}>{filters}</div>}
     </div>
   );
@@ -405,11 +449,12 @@ const styles = (theme: GrafanaTheme2) => ({
   menuParent: css({ position: 'relative' }),
   menu: css({
     position: 'absolute',
-    top: 36,
+    top: MENU_OFFSET,
     right: 0,
     zIndex: 25,
-    width: 420,
+    width: 440,
     maxWidth: '90vw',
+    overflow: 'auto',
     display: 'grid',
     gap: theme.spacing(1.5),
     padding: theme.spacing(2),
@@ -451,10 +496,12 @@ const styles = (theme: GrafanaTheme2) => ({
     color: theme.colors.text.secondary,
     whiteSpace: 'nowrap',
   }),
-  space: css({ flex: 1 }),
+  // In a narrow panel, these controls move to the next row. The menu needs the space on their left side.
+  end: css({ display: 'flex', alignItems: 'center', gap: theme.spacing(1), marginLeft: 'auto' }),
   form: css({ display: 'inline-flex', alignItems: 'center', gap: theme.spacing(0.5) }),
   chip: css({
     display: 'inline-flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing(0.5),
     minHeight: 32,

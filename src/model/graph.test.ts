@@ -387,6 +387,19 @@ describe('problemOrigins', () => {
     ).toEqual(['mail', 'db']);
   });
 
+  it('shows only the causes in a part of the map', () => {
+    const total = ['db', 'mail', 'cache'].map((x) => row('a/web', `a/${x}`, 10));
+    const graph = build(total, { failed: [row('a/web', 'a/db', 5), row('a/web', 'a/cache', 0.2)] });
+    const only = (...list: string[]) =>
+      problemOrigins(graph, limits, new Set(list.map((x) => named(graph, x).id))).map((o) => o.service.name);
+    expect(problemOrigins(graph, limits).map((o) => o.service.name)).toEqual(['db']);
+    expect(only('db', 'mail')).toEqual(['db']);
+    // The critical problem of the other service does not hide the warning.
+    expect(only('cache')).toEqual(['cache']);
+    // The database causes the problem of the caller, so the caller is not a cause.
+    expect(only('web', 'mail')).toEqual([]);
+  });
+
   it('reports a slowdown when only the callers of a slow service see errors', () => {
     const total = [row('a/web', 'a/api', 10)];
     const p95 = (value: number) => ({ serviceP95: [row('a/web', 'a/api', value)] });

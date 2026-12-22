@@ -2,7 +2,9 @@ import { withUsualMessages } from './consumers';
 import { buildServiceGraph, compareGraphs, markStopped, NO_TABLES, problemOrigins, Row, withRecent } from './graph';
 import { namesOf } from './names';
 import { addRelations, requestQueries, withRequests } from './requests';
-import { focusChoices, servicesOfJob } from './scope';
+import { choiceOfTarget, focusChoices, focusTarget, labelsOf, searchesOf, servicesOfJob } from './scope';
+import { attributesOf } from './traceql';
+import { Focus } from '../types';
 
 const groupBy = ['cluster', 'service_namespace'];
 const row = (client: string, server: string, value: number, more: Row = {}): Row => ({
@@ -136,9 +138,82 @@ describe('focus', () => {
     expect(servicesOfJob(graph, 'shop/user')).toEqual([]);
   });
 
-  it('offers all services or one service of each namespace', () => {
-    expect(focusChoices(graph, false).map((c) => c.label)).toEqual(['api', 'orders-db', 'proxy', 'user']);
+  const listOf = (g: typeof graph) => focusChoices(g).map((c) => [c.groupLabel, c.label, c.description]);
+
+  it('offers the groups of each label and then the services', () => {
+    expect(listOf(graph).slice(0, 2)).toEqual([
+      ['cluster', 'eu', ''],
+      ['service_namespace', 'shop', 'eu'],
+    ]);
+    expect(
+      focusChoices(graph)
+        .filter((c) => !c.groupLabel)
+        .map((c) => c.label)
+    ).toEqual(['api', 'orders-db', 'proxy', 'user']);
+  });
+
+  it('finds the services of each choice, and the choice of each focus', () => {
+    focusChoices(graph).forEach((choice) => {
+      const focus = { ...JSON.parse(choice.value), steps: 0 };
+      const target = focusTarget(graph, focus);
+      expect(target.ids.length).toBeGreaterThan(0);
+      expect(choiceOfTarget(graph, focus, target)).toBe(choice.value);
+    });
     const api = named(graph, 'api');
-    expect(focusChoices(graph, true, api)).toEqual([{ value: api.id, label: 'shop', description: 'eu' }]);
+    const eu = focusTarget(graph, { group: ['eu'], steps: 0 });
+    expect(eu.ids).toContain(api.id);
+    const shop = focusTarget(graph, { group: ['eu', 'shop'], steps: 0 });
+    expect(labelsOf(graph, shop.group!)).toEqual({ cluster: 'eu', service_namespace: 'shop' });
+    expect(focusTarget(graph, { group: ['us'], steps: 0 }).ids).toEqual([]);
+  });
+
+  it('selects the group for a focus on the namespace of a service', () => {
+    const focus = { id: named(graph, 'api').id, namespace: true, steps: 0 };
+    expect(choiceOfTarget(graph, focus, focusTarget(graph, focus))).toBe(
+      '{"group":["eu","shop"],"groupLabel":"service_namespace"}'
+    );
+  });
+
+  it('finds a group when another label has the same value', () => {
+    const team = { client_cluster: '', server_cluster: 'shop', client_service_namespace: 'shop' };
+    const same = buildServiceGraph(
+      { ...NO_TABLES, total: [row('web', 'api', 5, team), row('web', 'cart', 5)] },
+      groupBy
+    );
+    const list = focusChoices(same).filter((c) => c.label === 'shop' && !c.description);
+    expect(list.map((c) => c.groupLabel)).toEqual(['cluster', 'service_namespace']);
+    const names = list.map((c) =>
+      focusTarget(same, { ...JSON.parse(c.value), steps: 0 }).ids.map((id) => same.services.get(id)!.name)
+    );
+    expect(names).toEqual([['api'], ['web']]);
+  });
+
+  it('searches the traces of all services in the focus', () => {
+    const attributes = attributesOf(['cluster']);
+    const us = { client_cluster: 'us', server_cluster: 'us' };
+    const two = buildServiceGraph(
+      {
+        ...NO_TABLES,
+        total: [row('web', 'api', 5), row('web', 'api', 5, us), row('api', 'redis.shop.svc', 9, virtual)],
+      },
+      groupBy
+    );
+    const searches = (focus: Partial<Focus>) => {
+      const complete = { steps: 0, ...focus };
+      return searchesOf(two, complete, focusTarget(two, complete), ['db.name'], attributes);
+    };
+    expect(searches({ job: 'shop/api' })[0]).not.toContain('cluster');
+    expect(searches({ id: named(two, 'api').id })[0]).toContain('resource.cluster = "eu"');
+    // The database does not send spans, so its callers show its traces.
+    expect(searches({ group: ['eu'], groupLabel: 'cluster' })[2]).toContain('span.db.name = "redis.shop.svc"');
+    expect(searches({ group: ['asia'], groupLabel: 'cluster' })).toEqual([]);
+  });
+
+  it('offers a namespace that is not a group', () => {
+    const flat = buildServiceGraph({ ...NO_TABLES, total: [row('web', 'api', 5)] }, []);
+    const [choice] = focusChoices(flat);
+    expect(choice).toMatchObject({ label: 'shop', groupLabel: 'service_namespace' });
+    const focus = { ...JSON.parse(choice.value), steps: 0 };
+    expect(focusTarget(flat, focus).ids).toContain(named(flat, 'api').id);
   });
 });

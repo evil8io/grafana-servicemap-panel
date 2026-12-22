@@ -13,7 +13,7 @@ import {
 import { producerQueries, Producers, producersOf, withProducers } from '../model/brokers';
 import { withUsualMessages } from '../model/consumers';
 import { candidates as hostCandidates, hostsOfJobs, hostsOfServices, KnownHosts } from '../model/hosts';
-import { jobOf } from '../model/links';
+import { focusTarget } from '../model/scope';
 import { byJob } from '../model/marks';
 import { label, Names, namesOf } from '../model/names';
 import { requestQueries, withRequests } from '../model/requests';
@@ -240,11 +240,12 @@ interface Period {
   offset: number;
 }
 
-/** The last new version of the service in the focus, or of all services. */
+/** The last new version of a service in the focus, or of all services. */
 async function lastVersion(source: Source, range: TimeRange, graph: ServiceGraph, focus?: Focus | null) {
   const versions = await loadVersions(source, range, byJob(graph));
+  const ids = focus && focusTarget(graph, focus).ids;
   const list = [...versions]
-    .filter(([id]) => !focus || id === focus.id || jobOf(graph.services.get(id)!) === focus.job)
+    .filter(([id]) => !ids || ids.includes(id))
     .flatMap(([id, events]) => events.map((e) => ({ ...e, service: graph.services.get(id)!.name })));
   return list.sort((a, b) => b.time - a.time)[0];
 }

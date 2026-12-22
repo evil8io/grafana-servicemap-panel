@@ -3,81 +3,98 @@ import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Button, Icon, LinkButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { Source } from '../data/api';
-import { TimeShare } from '../data/useDetails';
+import { Found, TimeShare } from '../data/useDetails';
 import { TraceInfo } from '../model/exceptions';
 import { SlowOperation } from '../model/slow';
 import { timeText } from './format';
 import { TraceLogs } from './TraceLogs';
+import { TraceResult, TraceSearch, TraceSection } from './TraceSearch';
 
 const SHORT_LIST = 5;
+const SLOW_TITLE = 'Slowest operations';
 
 /** The slowest operations in the latest traces, as the exceptions for the errors. */
 export function SlowOperations({
-  found: { value, error },
+  search,
+  found,
   logs,
   range,
   limit,
   traceUrl,
   allUrl,
 }: {
-  found: { value?: SlowOperation[]; error?: string };
+  search: TraceSearch;
+  found: Found<SlowOperation>;
   logs?: Source;
   range: TimeRange;
-  limit: number;
+  /** Seconds. It is undefined without a latency. */
+  limit?: number;
   traceUrl: (trace: TraceInfo) => string;
-  allUrl: string;
+  allUrl?: string;
 }) {
   const s = useStyles2(styles);
   const theme = useTheme2();
   const [all, setAll] = useState(false);
-  if (!error && !value?.length) {
-    return null;
+  if (limit === undefined) {
+    return (
+      <TraceSection title={SLOW_TITLE} search={search}>
+        <div className={s.sub}>There is no latency in this time range.</div>
+      </TraceSection>
+    );
   }
-  const shown = all ? value! : (value ?? []).slice(0, SHORT_LIST);
+  const { value } = found;
+  const shown = all ? (value ?? []) : (value ?? []).slice(0, SHORT_LIST);
   return (
-    <section className={s.section}>
-      <h6>Slowest operations</h6>
-      <div className={s.sub}>Calls above {timeText(limit)} in the latest traces</div>
-      {error && <div className={s.sub}>{error}</div>}
-      {shown.map((x) => (
-        <div key={`${x.name} ${x.detail}`} className={s.operation}>
-          <div className={s.row}>
-            <span className={s.name}>{x.name}</span>
-            <span className={s.number} title="Number of slow calls in the latest 100 traces">
-              × {x.count}
-            </span>
-          </div>
-          {x.detail && <div className={s.detail}>{x.detail}</div>}
-          <div className={s.row}>
-            <span className={s.facts}>
-              median {timeText(x.median)} · slowest {timeText(x.max)}
-              {x.failed > 0 && (
-                <span style={{ color: theme.colors.error.text }}>
-                  {' · '}
-                  <Icon name="exclamation-circle" size="xs" /> {x.failed} of {x.count} failed
-                </span>
-              )}
-            </span>
-          </div>
-          <div className={s.links}>
-            <LinkButton size="sm" variant="secondary" icon="search" href={traceUrl(x.trace)} target="_blank">
-              Open slowest trace
+    <TraceSection title={SLOW_TITLE} search={search}>
+      <TraceResult
+        title={`Calls above ${limit < 0.001 ? `${Math.round(limit * 1e6)} µs` : timeText(limit)} in the latest traces`}
+        none="No slow calls found"
+        search={search}
+        found={found}
+        links={
+          !!value?.length &&
+          allUrl && (
+            <LinkButton size="sm" variant="secondary" icon="search" href={allUrl} target="_blank">
+              Find slow traces
             </LinkButton>
-            <TraceLogs logs={logs} range={range} trace={x.trace} />
+          )
+        }
+      >
+        {shown.map((x) => (
+          <div key={`${x.name} ${x.detail}`} className={s.operation}>
+            <div className={s.row}>
+              <span className={s.name}>{x.name}</span>
+              <span className={s.number} title="Number of slow calls in the latest 100 traces">
+                × {x.count}
+              </span>
+            </div>
+            {x.detail && <div className={s.detail}>{x.detail}</div>}
+            <div className={s.row}>
+              <span className={s.facts}>
+                median {timeText(x.median)} · slowest {timeText(x.max)}
+                {x.failed > 0 && (
+                  <span style={{ color: theme.colors.error.text }}>
+                    {' · '}
+                    <Icon name="exclamation-circle" size="xs" /> {x.failed} of {x.count} failed
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className={s.links}>
+              <LinkButton size="sm" variant="secondary" icon="search" href={traceUrl(x.trace)} target="_blank">
+                Open slowest trace
+              </LinkButton>
+              <TraceLogs logs={logs} range={range} trace={x.trace} />
+            </div>
           </div>
-        </div>
-      ))}
-      <div className={s.row}>
+        ))}
         {(value?.length ?? 0) > shown.length && (
           <Button size="sm" variant="secondary" fill="text" onClick={() => setAll(true)}>
             Show all {value!.length}
           </Button>
         )}
-        <LinkButton size="sm" variant="secondary" icon="search" href={allUrl} target="_blank">
-          Find slow traces
-        </LinkButton>
-      </div>
-    </section>
+      </TraceResult>
+    </TraceSection>
   );
 }
 

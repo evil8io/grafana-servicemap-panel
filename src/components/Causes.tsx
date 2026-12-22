@@ -12,6 +12,8 @@ import { PROBLEM_ICON, problemColor } from './theme';
 interface Props {
   graph: ServiceGraph;
   origins: Origin[];
+  /** The causes are only from the focus. */
+  inFocus: boolean;
   events: Map<string, ServiceEvent[]>;
   limits: Limits;
   timeZone: string;
@@ -19,7 +21,7 @@ interface Props {
 }
 
 /** The answer to the first question during an incident: where to look. */
-export function Causes({ graph, origins, events, limits, timeZone, onSelect }: Props) {
+export function Causes({ graph, origins, inFocus, events, limits, timeZone, onSelect }: Props) {
   const s = useStyles2(styles);
   const theme = useTheme2();
   if (!origins.length) {
@@ -28,7 +30,10 @@ export function Causes({ graph, origins, events, limits, timeZone, onSelect }: P
   const old = origins[0].isNew === false;
   return (
     <div className={s.bar} role="group" aria-label="Probable causes">
-      <span className={s.label}>{old ? 'No new problems. Ongoing:' : 'Look here first:'}</span>
+      <span className={s.label}>
+        {/* A new problem can start outside the focus. */}
+        {!old ? 'Look here first:' : inFocus ? 'Ongoing in the focus:' : 'No new problems. Ongoing:'}
+      </span>
       {origins.map(({ service, kind }, i) => {
         const level = Math.max(2, levelOf(service, limits));
         const version = events

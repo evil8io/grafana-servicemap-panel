@@ -22,21 +22,22 @@ import { askAboutMap } from '../model/explain';
 import { matcherValue, parseMatchers } from '../model/promql';
 import { addRelations } from '../model/requests';
 import {
+  choiceOfTarget,
   contextOf,
   focusChoices,
   focusOn,
+  focusTarget,
   foldClients,
-  inNamespace,
   inTraces,
   marksOf,
   matches,
   onlyProblems,
   onlySearch,
+  searchesOf,
   searchNames,
-  servicesOfJob,
 } from '../model/scope';
 import { defaultView, fromParam, toParam } from '../model/urlState';
-import { EdgeData, ServiceMapOptions, View } from '../types';
+import { EdgeData, Focus, ServiceMapOptions, View } from '../types';
 import { Causes } from './Causes';
 import { ExplainButton } from './ExplainButton';
 import { ListView } from './ListView';
@@ -151,12 +152,12 @@ function ServiceMap({
     }),
     [options.warningErrors, options.criticalErrors, options.warningLatency, options.criticalLatency]
   );
-  const { focus, selected } = view;
-  const focusId = focus?.id;
-  const focusJob = focus?.job;
-  // The same service can run in more than one cluster.
-  const sameJob = useMemo(() => (loaded && focusJob ? servicesOfJob(loaded, focusJob) : []), [loaded, focusJob]);
-  const center = focusId === undefined ? sameJob[0] : loaded?.services.get(focusId);
+  const { selected } = view;
+  // Each change of the URL creates a new view, also when the focus is the same.
+  const focusKey = JSON.stringify(view.focus ?? null);
+  const focus = useMemo<Focus | null>(() => JSON.parse(focusKey), [focusKey]);
+  const target = useMemo(() => (loaded && focus ? focusTarget(loaded, focus) : undefined), [loaded, focus]);
+  const center = target?.center;
   const loadedGroups = useMemo<string[]>(() => (scope ? JSON.parse(scope)[0] : []), [scope]);
   const relations = useProxyRelations(traces, timeRange, loadedGroups, center);
   const graph = useMemo(
@@ -168,47 +169,33 @@ function ServiceMap({
       ),
     [loaded, relations, loadedGroups, minRate, seconds]
   );
-  const focusOptions = useMemo(
-    () => (graph && focus ? focusChoices(graph, !!focus.namespace, center) : []),
-    [graph, focus, center]
-  );
+  const focusOptions = useMemo(() => (graph ? focusChoices(graph, center) : []), [graph, center]);
   const { events, alerts } = useMarks(source, timeRange, graph);
   const logos = useLogos(options.logos ?? true, source, timeRange, metadata, graph);
-  const steps = focus?.steps;
-  const focusNamespace = !!focus?.namespace;
   // The direct callers and callees are always related, so they do not need the traces.
   const lastMessages = graph?.calls
     .filter((c) => c.stopped && c.target === center?.id)
     .flatMap((c) => c.usual?.last ?? []);
+  const peers = options.peerAttributes ?? [];
   const { searching, names, hosts } = useSameTraces(
     traces,
     timeRange,
-    options.peerAttributes ?? [],
-    steps !== 1 && !focus?.mixed,
-    !!focus?.namespace,
-    center,
+    peers,
+    loaded && focus && target && focus.steps !== 1 && !focus.mixed
+      ? (attributes) => searchesOf(loaded, focus, target, peers, attributes)
+      : undefined,
     lastMessages?.length ? Math.max(...lastMessages) : undefined
   );
-  const hasFocus = !!focus;
-  const focusDirection = focus?.direction;
-  const focused = useMemo(
-    () =>
-      graph && center && focusNamespace
-        ? inNamespace(graph, center)
-        : focusId === undefined
-          ? sameJob.map((x) => x.id)
-          : [focusId],
-    [graph, center, focusId, sameJob, focusNamespace]
-  );
+  const focused = useMemo(() => (graph && focus ? focusTarget(graph, focus).ids : []), [graph, focus]);
   const near = useMemo(() => {
-    if (!graph || !hasFocus) {
+    if (!graph || !focus) {
       return { graph, hidden: 0 };
     }
-    const distance = searching ? 1 : (steps ?? 1);
-    const all = focusOn(graph, focused, distance, focusDirection);
-    const related = names ? focusOn(inTraces(graph, focused, names, hosts), focused, distance, focusDirection) : all;
+    const distance = searching ? 1 : focus.steps;
+    const all = focusOn(graph, focused, distance, focus.direction);
+    const related = names ? focusOn(inTraces(graph, focused, names, hosts), focused, distance, focus.direction) : all;
     return { graph: related, hidden: all.services.size - related.services.size };
-  }, [graph, focused, hasFocus, steps, focusDirection, searching, names, hosts]);
+  }, [graph, focused, focus, searching, names, hosts]);
   // The search narrows the map only with "Only matches". A change of the text then also changes the map.
   const only = view.searchOnly ? view.search : '';
   const selectedClient = selected && ('service' in selected ? selected.service : selected.source);
@@ -226,11 +213,12 @@ function ServiceMap({
       scoped: folded.graph,
       entry: folded.entry,
       removed: folded.removed,
-      context: hasFocus ? [] : contextOf(folded.graph, filters, only),
+      context: focus ? [] : contextOf(folded.graph, filters, only),
     };
-  }, [near, only, view.onlyErrors, filters, limits, focused, hasFocus, selectedClient]);
-  // A filter can hide the service where the problem starts, so the search for it uses all services.
-  const origins = useMemo(() => (graph ? problemOrigins(graph, limits) : []), [graph, limits]);
+  }, [near, only, view.onlyErrors, filters, limits, focused, focus, selectedClient]);
+  // A filter can hide the service where the problem starts, so the filters do not change the causes.
+  const inFocus = focus && view.causes !== 'all' ? near.graph?.services : undefined;
+  const origins = useMemo(() => (graph ? problemOrigins(graph, limits, inFocus) : []), [graph, limits, inFocus]);
   const marks = useMemo(
     () => (scoped ? marksOf(scoped, { origins, events, alerts, entry, context }) : new Map()),
     [scoped, origins, events, alerts, entry, context]
@@ -275,7 +263,7 @@ function ServiceMap({
     },
     [graph, view.groups, groupSelected, setView]
   );
-  /** Shows the service on the map: leaves the focus on another service, and opens the groups of the service. */
+  /** Shows the service on the map: opens its groups, and leaves a focus that does not contain the service. */
   const reveal = (id: string) => {
     const path = graph?.services.get(id)?.path ?? [];
     const groups = path.reduce((state, group) => toggleGroup(graph!, state, group, true), view.groups);
@@ -283,7 +271,7 @@ function ServiceMap({
     setView({
       groups,
       selected: { service: id },
-      focus: undefined,
+      ...(near.graph?.services.has(id) ? {} : { focus: undefined }),
       ...(scoped?.services.has(id) ? {} : { searchOnly: false }),
     });
   };
@@ -367,12 +355,13 @@ function ServiceMap({
       <div ref={top}>
         <Toolbar
           compact={compact}
+          height={height}
           source={source}
           range={timeRange}
           view={view}
           labels={metadata?.labels ?? NO_LABELS}
-          focusName={focusNamespace ? center?.namespace : (center?.name ?? focusJob)}
-          focusId={center?.id}
+          focusName={focus?.group?.at(-1) ?? focus?.job}
+          focusChoice={graph && focus && target ? choiceOfTarget(graph, focus, target) : undefined}
           focusOptions={focusOptions}
           hidden={names && !searching ? near.hidden : undefined}
           found={found}
@@ -406,10 +395,11 @@ function ServiceMap({
           onCloseAll={() => toggleAll(false)}
           onOpenProblems={openProblems}
         />
-        {graph && !error && (
+        {graph && !error && view.causes !== 'off' && (
           <Causes
             graph={graph}
             origins={origins}
+            inFocus={!!inFocus}
             events={events}
             limits={limits}
             timeZone={timeZone}
@@ -439,6 +429,7 @@ function ServiceMap({
             graph={scoped}
             marks={marks}
             logos={logos}
+            causeLabels={view.causeLabels}
             limits={limits}
             selected={service?.id}
             timeZone={timeZone}
@@ -457,9 +448,14 @@ function ServiceMap({
             anchor={toggled.anchor}
             focused={focused}
             logos={logos}
+            causeLabels={view.causeLabels}
             status={status}
             onReset={narrowed ? reset : undefined}
-            missing={focus && !center ? (focusJob ?? 'The service in the focus') : undefined}
+            missing={
+              focus && target && !target.ids.length
+                ? (focus.group?.at(-1) ?? focus.job ?? 'The service in the focus')
+                : undefined
+            }
             search={view.search}
             searchOnly={view.searchOnly}
             selected={selected}
@@ -494,7 +490,10 @@ function ServiceMap({
             onChangeTimeRange={onChangeTimeRange}
             onSelect={select}
             onFocus={(target, namespace) =>
-              change({ focus: { id: target, steps: steps ?? 1, ...(namespace ? { namespace } : {}) }, search: '' })
+              change({
+                focus: { id: target, steps: focus?.steps ?? 0, ...(namespace ? { namespace } : {}) },
+                search: '',
+              })
             }
           />
         )}

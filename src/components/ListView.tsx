@@ -31,6 +31,7 @@ interface Props {
   graph: ServiceGraph;
   marks: Map<string, Marks>;
   logos: Logos;
+  causeLabels: boolean;
   limits: Limits;
   selected?: string;
   timeZone: string;
@@ -39,7 +40,8 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
-export function ListView({ graph, marks, logos, limits, selected, timeZone, width, height, onSelect }: Props) {
+export function ListView(props: Props) {
+  const { graph, marks, logos, causeLabels, limits, selected, timeZone, width, height, onSelect } = props;
   const s = useStyles2(styles);
   const theme = useTheme2();
   const data = useMemo<Row[]>(
@@ -74,7 +76,7 @@ export function ListView({ graph, marks, logos, limits, selected, timeZone, widt
           return (
             <span className={s.state}>
               {level > 1 && <Icon name={PROBLEM_ICON[level]} style={{ color: problemColor(theme, level) }} />}
-              {r.marks.origin && originText(r.marks.origin, false)}
+              {causeLabels && r.marks.origin && originText(r.marks.origin, false)}
             </span>
           );
         },
@@ -149,7 +151,7 @@ export function ListView({ graph, marks, logos, limits, selected, timeZone, widt
         ),
       },
     ],
-    [limits, logos, onSelect, s, selected, theme, timeZone]
+    [causeLabels, limits, logos, onSelect, s, selected, theme, timeZone]
   );
   const sort = useMemo(() => [{ id: 'level', desc: true }], []);
   return (

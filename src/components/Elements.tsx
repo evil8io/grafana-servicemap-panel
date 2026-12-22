@@ -7,7 +7,16 @@ import { errorLevel, Limits, slowLevel } from '../model/graph';
 import { CardData, EdgeData, Marks } from '../types';
 import { latencyText, shareText, shortRate, slowerText } from './format';
 import { Logo } from './Logo';
-import { EVENT_ICON, eventColor, planeColor, PROBLEM_ICON, problemColor, problemFill, problemText } from './theme';
+import {
+  EVENT_ICON,
+  eventColor,
+  outerPlaneColor,
+  planeColor,
+  PROBLEM_ICON,
+  problemColor,
+  problemFill,
+  problemText,
+} from './theme';
 
 export const ICONS: Record<CardData['kind'], IconName> = {
   service: 'cube',
@@ -38,6 +47,7 @@ export function MiddleText({ text }: { text: string }) {
 export interface CardProps extends Record<string, unknown> {
   card: CardData;
   logo?: string;
+  causeLabel: boolean;
   limits: Limits;
   dim: boolean;
   selected: boolean;
@@ -72,7 +82,8 @@ function Badges({ card, far }: { card: CardData; far: boolean }) {
 }
 
 export const Card = memo(function Card({ data }: NodeProps) {
-  const { card, logo, limits, dim, selected, focused, found } = data as CardProps;
+  const { card, logo, causeLabel, limits, dim, selected, focused, found } = data as CardProps;
+  const origin = causeLabel ? card.marks.origin : undefined;
   const theme = useTheme2();
   const s = useStyles2(styles);
   const far = useViewportStore(isFar);
@@ -91,7 +102,7 @@ export const Card = memo(function Card({ data }: NodeProps) {
   const problems = [
     card.failing ? `${card.failing} with errors` : '',
     card.slow ? `${card.slow} slow` : '',
-    card.marks.origin ? originText(card.marks.origin, group) : '',
+    origin ? originText(origin, group) : '',
   ].filter(Boolean);
   const label = group
     ? [`Open ${card.title}`, left, ...problems]
@@ -117,9 +128,9 @@ export const Card = memo(function Card({ data }: NodeProps) {
     >
       <Handle type="target" position={Position.Left} isConnectable={false} className={s.handle} />
       <Handle type="source" position={Position.Right} isConnectable={false} className={s.handle} />
-      {card.marks.origin && (
+      {origin && (
         <span className={cx(s.origin, far && s.originFar)} style={{ background: problemFill(theme, card.level) }}>
-          {originText(card.marks.origin, group)}
+          {originText(origin, group)}
         </span>
       )}
       {!far && (
@@ -197,23 +208,29 @@ export interface PlaneProps extends Record<string, unknown> {
   label: string;
   size: number;
   nested: boolean;
+  /** The number of groups around this group. */
+  depth: number;
   onToggle: () => void;
 }
 
 export const Plane = memo(function Plane({ data }: NodeProps) {
+  const p = data as PlaneProps;
   const s = useStyles2(styles);
-  return <div className={cx(s.plane, (data as PlaneProps).nested && s.outer)} />;
+  const theme = useTheme2();
+  return <div className={s.plane} style={p.nested ? { background: outerPlaneColor(theme, p.depth) } : undefined} />;
 });
 
 export const PlaneTitle = memo(function PlaneTitle({ data }: NodeProps) {
   const p = data as PlaneProps;
   const s = useStyles2(styles);
+  const theme = useTheme2();
   const far = useViewportStore(isFar);
   const many = p.size > 1;
   return (
     <button
       type="button"
-      className={cx(s.header, p.nested && s.outerHeader, far && s.headerFar, 'nopan')}
+      className={cx(s.header, far && s.headerFar, 'nopan')}
+      style={p.nested ? { background: outerPlaneColor(theme, p.depth) } : undefined}
       disabled={!many}
       data-group={p.id}
       onClick={p.onToggle}
@@ -417,8 +434,8 @@ const styles = (theme: GrafanaTheme2) => ({
   left: css({ overflow: 'hidden', textOverflow: 'ellipsis' }),
   right: css({ display: 'inline-flex', alignItems: 'center', flexShrink: 0, gap: 4 }),
   strong: css({ fontWeight: 600 }),
+  // The lines of the calls look like borders, so a group does not have a border.
   plane: css({ width: '100%', height: '100%', borderRadius: 6, background: planeColor(theme) }),
-  outer: css({ background: 'transparent', border: `1px solid ${theme.colors.border.strong}` }),
   header: css({
     pointerEvents: 'all',
     display: 'flex',
@@ -436,7 +453,6 @@ const styles = (theme: GrafanaTheme2) => ({
     '&:not(:disabled):hover': { color: theme.colors.text.primary },
   }),
   headerFar: css({ fontSize: 18, lineHeight: '22px' }),
-  outerHeader: css({ background: theme.colors.background.primary }),
   planeTitle: css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
   count: css({ fontWeight: 400, marginLeft: 4 }),
 });

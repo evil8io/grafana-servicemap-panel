@@ -7,6 +7,8 @@ export type Compare = 'auto' | 'off' | 'previous' | '1h' | '1d' | '7d' | 'versio
 /** "recent" shows the last minutes of the time range, "average" shows the complete time range. */
 export type Values = 'recent' | 'average';
 export type FocusDirection = 'both' | 'callers' | 'callees';
+/** The services that "Look here first" can show. */
+export type Causes = 'focus' | 'all' | 'off';
 
 export interface LinkOption {
   title: string;
@@ -24,6 +26,9 @@ export interface ServiceMapOptions {
   /** The service in the focus at the start, as in the label "job". */
   focus: string;
   focusSteps: number;
+  causes: Causes;
+  /** The map and the list show a label at the services where a problem starts. */
+  causeLabels: boolean;
   histograms: Histograms;
   spanSource: SpanSource;
   spanNamespace: string;
@@ -65,11 +70,10 @@ export interface View {
   /** The map shows only the services that match the search, with their direct callers and callees. */
   searchOnly: boolean;
   onlyErrors: boolean;
+  causes: Causes;
+  causeLabels: boolean;
   groups: GroupState;
-  /**
-   * With "namespace", the focus is on all services in the namespace of the service. With "mixed", the focus also contains
-   * services that are never in the same trace. Null removes the focus of the panel options.
-   */
+  /** Null removes the focus of the panel options. */
   focus?: Focus | null;
   selected?: Selection;
 }
@@ -77,9 +81,15 @@ export interface Focus {
   /** The ID of a service, or the job from the panel options. */
   id?: string;
   job?: string;
+  /** The titles of a group, from the outer group to the inner group. The focus is on all services in the group. */
+  group?: string[];
+  /** The label of the inner group in the path. Two groups can have the same titles and another label. */
+  groupLabel?: string;
+  /** The focus is on all services in the namespace of the service. */
+  namespace?: boolean;
   steps: number;
   direction?: FocusDirection;
-  namespace?: boolean;
+  /** The map also shows services that are never in the same trace. */
   mixed?: boolean;
 }
 

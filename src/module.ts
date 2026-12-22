@@ -91,11 +91,32 @@ export const plugin = new PanelPlugin<ServiceMapOptions>(ServiceMapPanel).setPan
     .addNumberInput({
       path: 'focusSteps',
       name: 'Steps around the focus',
-      description: '0 shows all steps',
+      description: '0 shows all callers and callees',
       category: map,
-      defaultValue: 1,
+      defaultValue: 0,
       settings: { min: 0, max: 3, integer: true },
       showIf: (o) => !!o.focus,
+    })
+    .addRadio({
+      path: 'causes',
+      name: 'Look here first',
+      description: 'The buttons above the map with the services where a problem probably starts',
+      category: map,
+      defaultValue: 'focus',
+      settings: {
+        options: [
+          { value: 'focus', label: 'Follow the focus' },
+          { value: 'all', label: 'All services' },
+          { value: 'off', label: 'Off' },
+        ],
+      },
+    })
+    .addBooleanSwitch({
+      path: 'causeLabels',
+      name: 'Label the services where a problem starts',
+      description: 'For example "Errors start here"',
+      category: map,
+      defaultValue: true,
     })
     .addRadio({
       path: 'direction',
