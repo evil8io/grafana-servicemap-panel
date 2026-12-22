@@ -6,6 +6,7 @@ import { LinkButton, useStyles2 } from '@grafana/ui';
 import { Source } from '../data/api';
 import { useApp, useDifferences } from '../data/useDetails';
 import { AttributeValue, attributeTitle, Difference } from '../model/compare';
+import { measuredByCallers } from '../model/graph';
 import { TRACES_APP, tracesDrilldownUrl } from '../model/links';
 import { Attributes } from '../model/traceql';
 import { Service } from '../types';
@@ -56,7 +57,7 @@ export function SlowComparison({
         </div>
       ))}
       {!rows.length && <div className={s.none}>The slow calls do not clearly differ from the others.</div>}
-      {traces && service?.kind === 'service' && (
+      {traces && service && !measuredByCallers(service) && (
         <DrilldownLink
           href={tracesDrilldownUrl(
             config.appSubUrl ?? '',

@@ -151,6 +151,11 @@ export interface Service extends Stats {
   requestSpans?: boolean;
   /** The errors are from the spans of the service itself. Its callers can see more errors, for example HTTP 409. */
   ownErrors?: boolean;
+  /**
+   * A database that also sends spans: most calls from other services to it are database calls. Its own spans are often in
+   * other traces, without the errors of its callers.
+   */
+  calledAsDatabase?: boolean;
   change?: Change;
   /** The complete time range, when the other values are from the last minutes. */
   average?: Stats;

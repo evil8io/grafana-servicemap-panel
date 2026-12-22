@@ -21,7 +21,7 @@ Logos show the programming language of a service, the type of a database, or the
 
 ## Positions
 
-Calls go from left to right, or from top to bottom. You can change the direction under "View".
+Calls go from left to right, or from top to bottom. The map uses the direction in which its cards are larger. It selects the direction again when you change the focus, a filter, or "Only problems". You can set a fixed direction under "View".
 
 - Databases and external hosts are in the last column. A database in the open group of its namespace stays in this group.
 - An entry point, for example a gateway, is in the first column. Clients without traces are in their own column before it.
@@ -38,7 +38,7 @@ Cards show the last 5 minutes of the time range. Tooltips and the side panel als
 
 The errors of a service come from its own spans, if you have span metrics with the status of the span. The errors of a line are the errors that the caller sees. The two can differ: for a caller, a timeout, HTTP 404, and HTTP 409 are also errors. If only the callers see errors, the side panel says so.
 
-A database does not send traces, so its callers measure its errors and latency. If only one of several callers has the problem, "start here" marks this caller and not the database. This works only if all callers use the same name for the database.
+The callers of a database measure its errors and latency, also if the database sends spans itself. If only one of several callers has the problem, "start here" marks this caller and not the database. This works only if all callers use the same name for the database.
 
 By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. The latency of a period in which most calls failed does not count, because failed calls are often fast. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
 

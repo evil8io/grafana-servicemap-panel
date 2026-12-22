@@ -1,6 +1,7 @@
 import { Service } from '../types';
 import { COMPARED_VALUES } from './compare';
 import { Exception, VARIABLE_TEXT } from './exceptions';
+import { measuredByCaller, measuredByCallers } from './graph';
 import { onSide } from './promql';
 
 const quote = (value: string) => JSON.stringify(value);
@@ -74,7 +75,7 @@ const peer = (target: Service, peerAttributes: string[]) => {
   const names = [...new Set(onSide(target.identities, 'server').map((i) => i.name))];
   const system = target.kind === 'broker' ? ['messaging.system'] : [];
   const list = [...new Set([...peerAttributes, ...system])].flatMap((a) => names.map((n) => `span.${a} = ${quote(n)}`));
-  const addresses = target.kind === 'database' ? names.flatMap(address) : [];
+  const addresses = target.kind === 'database' || target.calledAsDatabase ? names.flatMap(address) : [];
   return list.length || addresses.length ? `(${[...list, ...addresses].join(' || ')})` : '';
 };
 
@@ -99,7 +100,7 @@ export function relationQuery(
   if (!sendsSpans(source)) {
     return root;
   }
-  if (target.kind !== 'service') {
+  if (measuredByCaller(source, target, proxy)) {
     return spans([...own(source, attributes), CALLER, peer(target, peerAttributes), error]);
   }
   const relation = (caller: string, callee: string) =>
@@ -114,7 +115,7 @@ export function relationQuery(
  * can have many more outgoing calls. Callers without spans do not have a search.
  */
 export const anySpan = (s: Service, namespace: boolean, peerAttributes: string[], attributes: Attributes) =>
-  s.kind === 'service' || namespace
+  !measuredByCallers(s) || namespace
     ? [CALLEE, CALLER].map((kind) => spans([...own(s, attributes, namespace), kind]))
     : s.kind === 'client'
       ? []
@@ -135,12 +136,14 @@ export function anySpanInGroup(labels: Record<string, string>, attributes: Attri
 /** With more hosts, the query is too long. */
 const MAX_HOSTS = 10;
 
-/** The search for the calls to the services without spans, for example the databases of a namespace. */
+/** The search for the calls to the services that are not in the traces of their callers, for example databases. */
 export function callsToHosts(services: Service[], peerAttributes: string[]): string[] {
   const hosts = services
-    .filter((s) => s.kind !== 'service' && s.kind !== 'client')
+    .filter((s) => measuredByCallers(s) && s.kind !== 'client')
     .map((s) => peer(s, peerAttributes))
     .filter(Boolean)
+    // The order of the services can change with each refresh. The same services must not start a new search.
+    .sort()
     .slice(0, MAX_HOSTS);
   return hosts.length ? [spans([CALLER, `(${hosts.join(' || ')})`])] : [];
 }
@@ -171,7 +174,7 @@ export function serviceQuery(
   slower?: number
 ): string {
   const error = errors ? ERROR : duration(slower);
-  if (s.kind === 'service') {
+  if (!measuredByCallers(s)) {
     return spans([...own(s, attributes), s.rate === null ? CALLER : CALLEE, error]);
   }
   return s.kind === 'client' ? spans([CALLEE, ROOT, error]) : spans([CALLER, peer(s, peerAttributes), error]);
@@ -220,7 +223,7 @@ function calleeSpans(
   attributes: Attributes,
   proxy = false
 ): string {
-  if (!sendsSpans(source) || target.kind !== 'service') {
+  if (!sendsSpans(source) || measuredByCaller(source, target, proxy)) {
     return relationQuery(source, target, false, peerAttributes, attributes, seconds);
   }
   // This operator returns only the spans of the callee.
@@ -242,7 +245,7 @@ const calls = (s: Service, peerAttributes: string[]) => {
 
 /** The spans of a service with an exception or a status message. A database has only the spans of its callers. */
 export function serviceExceptions(s: Service, peerAttributes: string[], attributes: Attributes): string {
-  const conditions = s.kind === 'service' ? own(s, attributes) : calls(s, peerAttributes);
+  const conditions = measuredByCallers(s) ? calls(s, peerAttributes) : own(s, attributes);
   return conditions ? spans([...conditions, FAILURE]) + FIELDS : '';
 }
 
@@ -254,7 +257,7 @@ export function relationExceptions(
   attributes: Attributes,
   proxy = false
 ): string {
-  if (target.kind !== 'service') {
+  if (measuredByCaller(source, target, proxy)) {
     return sendsSpans(source)
       ? spans([...own(source, attributes), CALLER, peer(target, peerAttributes), FAILURE]) + FIELDS
       : '';
@@ -300,7 +303,7 @@ export function exceptionQuery(
     .join('.*');
   const text = exception.status ? 'statusMessage' : 'event.exception.message';
   return spans([
-    ...(s.kind === 'service' ? own(s, attributes) : (calls(s, peerAttributes) ?? [])),
+    ...(measuredByCallers(s) ? (calls(s, peerAttributes) ?? []) : own(s, attributes)),
     exception.status ? ERROR : exception.type ? `event.exception.type = ${quote(exception.type)}` : '',
     start ? `${text} =~ ${quote(`(?s)${regex}${start === exception.message ? '' : '.*'}`)}` : '',
   ]);

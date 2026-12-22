@@ -245,6 +245,9 @@ function ServiceMap({
     toggled.count,
   ]);
 
+  // The search text changes with each key, so it does not change the direction.
+  const topic = JSON.stringify([scope, focus, view.onlyErrors, !!only.trim()]);
+
   const groupSelected =
     !!graph &&
     !!selected &&
@@ -445,6 +448,8 @@ function ServiceMap({
             visible={visible}
             direction={view.direction}
             fitKey={fitKey}
+            topic={topic}
+            searching={searching}
             anchor={toggled.anchor}
             focused={focused}
             logos={logos}

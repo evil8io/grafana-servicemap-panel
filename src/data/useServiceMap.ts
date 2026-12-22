@@ -315,15 +315,19 @@ export function useServiceMap(
           window ? loadTables(source, range, groupBy, matchers, window, metadata) : complete,
           complete,
         ]);
-        const hosts = await loadHosts(source, range, tables.total, groupBy);
+        const hosts = await loadHosts(source, range, [...new Set([...all.tables.total, ...tables.total])], groupBy);
         const graph = buildServiceGraph(tables, groupBy, hosts, all.tables.total);
         const { spans, spanNames } = loaded;
         const exprs = spans && requestQueries(graph, spans, spanNames, window ?? { range: `${seconds}s` });
         const rows = exprs && (await query(source, range, exprs).catch(() => undefined));
-        return {
-          graph: rows ? withRequests(graph, spanNames, toRows(rows.requests), toRows(rows.failedRequests)) : graph,
-          notice,
+        const requests = rows && ([toRows(rows.requests), toRows(rows.failedRequests)] as const);
+        // The graph of a period depends on the calls of the complete time range, which change with each refresh. The cache
+        // of the earlier periods thus contains only the data.
+        const build = (reference: Row[]) => {
+          const built = buildServiceGraph(tables, groupBy, hosts, reference);
+          return requests ? withRequests(built, spanNames, ...requests) : built;
         };
+        return { build, notice };
       };
       const before = async (period: Period) => {
         const window = { range: `${period.seconds}s`, offset: `${period.offset}s` };
@@ -332,7 +336,8 @@ export function useServiceMap(
           range,
           () => load(window)
         ).catch(() => undefined);
-        return result?.graph.calls.length ? { graph: result.graph, seconds: period.seconds } : undefined;
+        const graph = result?.build((await complete).tables.total);
+        return graph?.calls.length ? { graph, seconds: period.seconds } : undefined;
       };
       const last = values === 'recent' ? recentSeconds(range) : undefined;
       const previous: Period = { seconds, offset: length };
@@ -351,7 +356,9 @@ export function useServiceMap(
         last ? load({ range: `${last}s` }).catch(() => undefined) : undefined,
         ...fixed[compare].map(before),
       ]);
-      const loadedGraph = recent ? withRecent(a.graph, recent.graph) : a.graph;
+      const reference = (await complete).tables.total;
+      const average = a.build(reference);
+      const loadedGraph = recent ? withRecent(average, recent.build(reference)) : average;
       let periods = earlier;
       let comparedWith = compare === 'off' ? '' : COMPARE_TEXT[compare];
       let noVersion = false;

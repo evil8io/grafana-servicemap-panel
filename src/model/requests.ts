@@ -37,7 +37,8 @@ export function requestQueries(graph: ServiceGraph, metric: string, names: Names
 /**
  * A service without callers gets its requests and its errors from the span metrics. For the other services, only the share
  * of errors is from there. In the service graph metrics, a call also fails when only the caller reports an error. For a
- * caller, HTTP 404 and 409 are errors. For the called service, they are normal answers.
+ * caller, HTTP 404 and 409 are errors. For the called service, they are normal answers. A database is an exception,
+ * because its own spans often do not contain the errors of its callers, for example a timeout.
  */
 export function withRequests(graph: ServiceGraph, names: Names, requests: Row[], failedRequests: Row[]): ServiceGraph {
   const sumOf = (s: Service, rows: Row[]) =>
@@ -59,6 +60,9 @@ export function withRequests(graph: ServiceGraph, names: Names, requests: Row[],
       return;
     }
     const failed = sumOf(s, failedRequests);
+    if (s.calledAsDatabase) {
+      return;
+    }
     if (s.rate === null) {
       services.set(s.id, { ...s, rate, failed, requestSpans: true });
     } else if (hasStatus) {

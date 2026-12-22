@@ -1,9 +1,19 @@
 import { withUsualMessages } from './consumers';
-import { buildServiceGraph, compareGraphs, markStopped, NO_TABLES, problemOrigins, Row, withRecent } from './graph';
+import {
+  buildServiceGraph,
+  comparedCallers,
+  compareGraphs,
+  markStopped,
+  NO_TABLES,
+  problemOrigins,
+  Row,
+  withRecent,
+} from './graph';
+import { hostsOfJobs } from './hosts';
 import { namesOf } from './names';
 import { addRelations, requestQueries, withRequests } from './requests';
 import { choiceOfTarget, focusChoices, focusTarget, labelsOf, searchesOf, servicesOfJob } from './scope';
-import { attributesOf } from './traceql';
+import { attributesOf, relationExceptions, slowRelation } from './traceql';
 import { Focus } from '../types';
 
 const groupBy = ['cluster', 'service_namespace'];
@@ -63,6 +73,151 @@ describe('requests from the span metrics', () => {
     expect(named(withRequests(called, names, [], []), 'api').failed).toBe(2);
     const noStatus = namesOf(['service.name', 'service.namespace', 'cluster', 'span.kind']);
     expect(named(withRequests(called, noStatus, [request(20)], []), 'api').failed).toBe(2);
+  });
+});
+
+describe('a database that sends its own traces', () => {
+  // The database also starts a call, so it counts as a service with spans.
+  const total = [row('api', 'orders', 10, virtual), row('orders', 'backup', 0.01)];
+  const failed = [row('api', 'orders', 2, virtual), row('api', 'orders', 2)];
+  const own = [request(10, { service_name: 'orders' })];
+  const orders = [hostsOfJobs([{ job: 'shop/orders' }], [])];
+  const errorsOf = (more: Row[] = []) => {
+    const [one, two] = [[...total, ...more], [...more, ...total].reverse()].map((rows) => {
+      const called = buildServiceGraph({ ...NO_TABLES, total: rows, failed }, groupBy, orders);
+      return named(withRequests(called, names, own, []), 'orders');
+    });
+    // The order of the rows does not matter.
+    expect([one.kind, one.failed, one.ownErrors]).toEqual([two.kind, two.failed, two.ownErrors]);
+    return one;
+  };
+
+  it('has the errors that its callers measure', () => {
+    expect(errorsOf()).toMatchObject({ kind: 'service', rate: 10, failed: 2 });
+    expect(errorsOf().ownErrors).toBeUndefined();
+  });
+
+  it('has its own errors when most calls from other services are not database calls', () => {
+    expect(errorsOf([row('web', 'orders', 20)])).toMatchObject({ rate: 30, failed: 0, ownErrors: true });
+  });
+
+  it('counts a call with a database span and an HTTP span one time', () => {
+    expect(errorsOf([row('api', 'orders', 10)])).toMatchObject({ rate: 10, failed: 2 });
+  });
+
+  it('counts its root spans and the spans of its callers as the same calls', () => {
+    expect(errorsOf([row('user', 'orders', 9, user)])).toMatchObject({ rate: 10, failed: 2, calledAsDatabase: true });
+    // A client without spans does not measure errors, so it does not show that the database is healthy.
+    const called = buildServiceGraph(
+      { ...NO_TABLES, total: [...total, row('user', 'orders', 9, user)], failed },
+      groupBy,
+      orders
+    );
+    const limits = { warning: 1, critical: 5, slow: 1.5, verySlow: 3 };
+    const callers = comparedCallers(named(called, 'orders'), called, limits, { errors: true, slow: false });
+    expect(callers.map((c) => [c.service.name, c.affected, c.share])).toEqual([['api', true, 1]]);
+  });
+
+  it('is an application when it calls a database with its own name, or gets many other calls from one caller', () => {
+    for (const more of [row('orders', 'orders', 3, virtual), row('api', 'orders', 1000)]) {
+      const app = errorsOf([more]);
+      expect(app.calledAsDatabase).toBeUndefined();
+      expect(app.ownErrors).toBe(true);
+    }
+  });
+
+  it('is a database when its nodes call each other, or when it rarely calls itself', () => {
+    for (const more of [row('orders', 'orders', 20), row('orders', 'orders', 0.1, virtual)]) {
+      expect(errorsOf([more])).toMatchObject({ failed: 2, calledAsDatabase: true });
+    }
+  });
+
+  it('does not use the latency of its root spans', () => {
+    const latency = (client: Row, value: number) => ({ ...client, value });
+    const found = buildServiceGraph(
+      {
+        ...NO_TABLES,
+        total: [...total, row('user', 'orders', 30, user)],
+        clientP95: [latency(total[0], 0.05), latency(row('user', 'orders', 0, user), 0.0001)],
+        serverP95: [latency(row('user', 'orders', 0, user), 30)],
+        calleeP95: [{ server: 'orders', value: 0.0001 }],
+      },
+      groupBy,
+      orders
+    );
+    expect(named(found, 'orders').p95).toBe(0.05);
+  });
+
+  it('does not change because of a rare other call in one of the periods', () => {
+    const p95 = (value: number, more: Row = {}) => [{ ...row('api', 'orders', 0, virtual), value, ...more }];
+    const load = (more: Row[]) =>
+      withRequests(
+        buildServiceGraph(
+          {
+            ...NO_TABLES,
+            total: [...more, ...total],
+            failed,
+            clientP95: p95(0.05),
+            serviceP95: [{ ...row('api', 'orders', 0), value: 0.002 }],
+            calleeP95: [{ server: 'orders', value: 0.05 }],
+          },
+          groupBy,
+          orders,
+          total
+        ),
+        names,
+        own,
+        []
+      );
+    const probe = [row('probe', 'orders', 1 / 3600)];
+    for (const [now, earlier] of [
+      [[], probe],
+      [probe, []],
+    ]) {
+      const orders = named(compareGraphs(load(now), load(earlier), 3600), 'orders');
+      expect(orders.p95).toBe(0.05);
+      expect(orders.change).toMatchObject({ slower: 1, errors: false });
+    }
+  });
+
+  it('does not use its own spans for a period without calls from other services', () => {
+    const quiet = buildServiceGraph({ ...NO_TABLES, total: [total[1]] }, groupBy, orders, total);
+    expect(named(withRequests(quiet, names, own, own), 'orders')).toMatchObject({ rate: null, failed: 0 });
+  });
+
+  it('keeps the latency when its host name is not the name of the service', () => {
+    const host = 'orders.shop.svc.cluster.local';
+    const calls = [row('api', host, 10, virtual), row('orders', 'backup', 0.01)];
+    const found = buildServiceGraph(
+      { ...NO_TABLES, total: calls, calleeP95: [{ server: host, value: 0.2 }] },
+      groupBy,
+      orders
+    );
+    expect(named(found, 'orders')).toMatchObject({ kind: 'service', calledAsDatabase: true, p95: 0.2 });
+  });
+
+  it('shows its own spans for the calls of a client without spans and of a proxy', () => {
+    const called = buildServiceGraph(
+      { ...NO_TABLES, total: [...total, row('user', 'orders', 9, user)] },
+      groupBy,
+      orders
+    );
+    const [api, client, target] = ['api', 'user', 'orders'].map((name) => named(called, name));
+    const attributes = attributesOf([]);
+    const own = 'resource.service.name = "orders"';
+    expect(relationExceptions(api, target, ['db.name'], attributes)).not.toContain(own);
+    expect(relationExceptions(client, target, ['db.name'], attributes)).toContain(own);
+    expect(relationExceptions(api, target, ['db.name'], attributes, true)).toContain(own);
+    expect(slowRelation(api, target, 1, ['db.name'], attributes, true)).toContain(own);
+  });
+
+  it('is in the focus with the traces of its callers', () => {
+    const called = buildServiceGraph({ ...NO_TABLES, total }, groupBy, orders);
+    const focus: Focus = { id: named(called, 'orders').id, steps: 0 };
+    const attributes = attributesOf([]);
+    const searches = searchesOf(called, focus, focusTarget(called, focus), ['db.name'], attributes);
+    expect(searches).toHaveLength(1);
+    expect(searches[0]).toContain('span.db.name = "orders"');
   });
 });
 

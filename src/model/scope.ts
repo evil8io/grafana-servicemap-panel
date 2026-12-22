@@ -1,5 +1,5 @@
 import { Call, Filter, Focus, FocusDirection, Group, Marks, Origin, Service, ServiceGraph } from '../types';
-import { hasProblem, Limits, members, samePath, titlesOf } from './graph';
+import { hasProblem, Limits, measuredByCallers, members, samePath, titlesOf } from './graph';
 import { isAddress } from './hosts';
 import { jobOf } from './links';
 import { anySpan, anySpanInGroup, Attributes, callsToHosts } from './traceql';
@@ -210,13 +210,12 @@ export function inTraces(
   );
   const known = (id: string) => {
     const s = graph.services.get(id)!;
-    if (direct.has(id) || s.kind === 'client' || (s.kind !== 'service' && !hosts)) {
+    if (direct.has(id) || s.kind === 'client' || (measuredByCallers(s) && !hosts)) {
       return true;
     }
-    return s.kind === 'service'
-      ? names.has(s.name)
-      : // Tempo uses the address only when the span does not have a name, so the list does not contain it.
-        s.identities.some((i) => hosts!.has(i.name) || isAddress(i.name));
+    // Tempo uses the address only when the span does not have a name, so the list does not contain it.
+    const isHost = measuredByCallers(s) && s.identities.some((i) => hosts!.has(i.name) || isAddress(i.name));
+    return isHost || (s.kind === 'service' && names.has(s.name));
   };
   return { ...graph, calls: graph.calls.filter((c) => known(c.source) && known(c.target)) };
 }
@@ -277,14 +276,18 @@ export function simpleRegex(pattern: string, value: string): boolean | undefined
 
 /**
  * True when the service matches the filters of the query. The metrics of the map contain only the labels of the groups, so
- * a filter on another label does not have an answer. Then the service counts as a match.
+ * a filter on another label does not have an answer. Then the service counts as a match. The metrics do not contain the
+ * labels of a database, so its groups on the map count.
  */
-export function matchesFilters(s: Service, filters: Filter[]): boolean {
+export function matchesFilters(graph: ServiceGraph, s: Service, filters: Filter[]): boolean {
+  const groups = new Map(s.path.map((id) => [graph.groups.get(id)!.label, graph.groups.get(id)!.title]));
+  const place = (label: string) => groups.get(label) ?? (label === 'service_namespace' ? s.namespace : undefined);
   return filters
     .filter((f) => f.operator === '=' || f.operator === '=~')
     .every((f) =>
       s.identities.some((i) => {
-        const value = f.label === 'service' ? i.name : i.labels[f.label];
+        const own = i.labels[f.label];
+        const value = f.label === 'service' ? i.name : own || (place(f.label) ?? own);
         if (value === undefined) {
           return true;
         }
@@ -296,7 +299,7 @@ export function matchesFilters(s: Service, filters: Filter[]): boolean {
 /** The services that are on the map only because they call a match, or a match calls them. */
 export const contextOf = (graph: ServiceGraph, filters: Filter[], search: string): string[] =>
   [...graph.services.values()]
-    .filter((s) => !matchesFilters(s, filters) || (!!search.trim() && !matches(searchNames(graph, s), search)))
+    .filter((s) => !matchesFilters(graph, s, filters) || (!!search.trim() && !matches(searchNames(graph, s), search)))
     .map((s) => s.id);
 
 /** With more relations, the lines of clients without spans hide the other lines. */

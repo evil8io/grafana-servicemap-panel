@@ -803,6 +803,47 @@ describe('scope', () => {
     expect(filter('team', '=', 'x')).toBe(0);
   });
 
+  it('uses the group on the map for a filter when the metrics do not contain the namespace of a database', () => {
+    const total = [row('shop/cart', 'postgres', 1, { connection_type: 'database' })];
+    const found = buildServiceGraph(
+      tables(total),
+      ['cluster', 'service_namespace'],
+      [hostsOfJobs([{ job: 'shop/postgres' }], [])]
+    );
+    const context = (label: string, value: string) =>
+      contextOf(found, [{ label, operator: '=', value }], '').map((id) => found.services.get(id)!.name);
+    expect(context('service_namespace', 'shop')).toEqual([]);
+    expect(context('cluster', 'eu')).toEqual([]);
+    expect(context('service_namespace', 'blog').sort()).toEqual(['cart', 'postgres']);
+  });
+
+  it('keeps a database that sends its own traces and is in the traces of its callers', () => {
+    const total = [
+      row('a/api', 'a/worker', 1),
+      row('a/worker', 'orders', 1, { connection_type: 'database' }),
+      row('orders', 'a/backup', 0.01),
+    ];
+    const found = build(total);
+    const focus = [named(found, 'api').id];
+    const list = (hosts: string[]) =>
+      names(focusOn(inTraces(found, focus, new Set(['api', 'worker']), new Set(hosts)), focus, 0));
+    expect(named(found, 'orders').kind).toBe('service');
+    expect(list(['orders'])).toContain('orders');
+    expect(list([])).not.toContain('orders');
+    // A service with the name of a database is not in the traces because of the database.
+    const other = build([row('a/api', 'a/worker', 1), row('a/worker', 'a/cart', 1), row('a/cart', 'b/orders', 1)]);
+    const api = [named(other, 'api').id];
+    const kept = inTraces(other, api, new Set(['api', 'worker', 'cart']), new Set(['orders']));
+    expect(names(focusOn(kept, api, 0))).not.toContain('orders');
+    // One service calls the database and the service.
+    const both = build([
+      row('a/api', 'a/worker', 1),
+      row('a/worker', 'orders', 1, { connection_type: 'database' }),
+      row('a/worker', 'b/orders', 1),
+    ]);
+    expect([...both.services.values()].filter((s) => s.calledAsDatabase)).toEqual([]);
+  });
+
   it('runs only simple regular expressions', () => {
     expect(simpleRegex('cart|web.*', 'web-1')).toBe(true);
     expect(simpleRegex('cart|web.*', 'my-web')).toBe(false);

@@ -4,7 +4,7 @@ import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../mode
 import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo } from '../model/exceptions';
 import { brokerQueries } from '../model/brokers';
 import { Difference, differences } from '../model/compare';
-import { Row } from '../model/graph';
+import { measuredByCallers, Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
 import { ownGroups, PodList, podMatchers, podsOf } from '../model/pods';
@@ -144,7 +144,7 @@ export function useGraphs(
     times.p50 = latency(virtual ? 'client' : 'server', matchers, window, [], metadata.latency, 0.5);
   }
   const byVersion =
-    more.service?.kind === 'service' && metadata.spans
+    more.service && !measuredByCallers(more.service) && metadata.spans
       ? errorsByVersion(metadata.spans, metadata.spanNames, more.service.name, more.service.identities[0].labels)
       : '';
   const key = JSON.stringify([source, exprs, times, byVersion, range.from.valueOf(), range.to.valueOf()]);
@@ -170,7 +170,7 @@ export function useGraphs(
 
 export function useCauses(source: Source, range: TimeRange, metadata: Metadata, service?: Service) {
   const expr =
-    service?.kind === 'service' && metadata.spans && service.failed
+    service && !measuredByCallers(service) && metadata.spans && service.failed
       ? errorCauses(
           metadata.spans,
           metadata.spanNames,

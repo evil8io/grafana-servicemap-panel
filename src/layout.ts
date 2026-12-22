@@ -42,8 +42,8 @@ const MANY_EDGES = 300;
 export class LayoutEngine {
   private elk?: InstanceType<typeof ELK>;
   private running?: { key: string; result: Promise<Layout> };
-  /** The direction that the engine selected for this panel. */
-  private direction?: 'LR' | 'TB';
+  /** The direction that the engine selected for this panel, and the map at that time. */
+  private selected?: { direction: 'LR' | 'TB'; topic: string; final: boolean };
 
   stop() {
     this.elk?.terminateWorker();
@@ -51,14 +51,19 @@ export class LayoutEngine {
     this.running = undefined;
   }
 
-  /** The size of the panel decides the automatic direction. */
+  /**
+   * The size of the panel decides the automatic direction. It stays the same until the topic changes.
+   * @param final False when the map is not complete yet. The engine then selects the direction again for the final map.
+   */
   run(
     graph: ServiceGraph,
     visible: VisibleGraph,
     direction: Direction,
-    size: { width: number; height: number }
+    size: { width: number; height: number },
+    topic: string,
+    final: boolean
   ): Promise<Layout> {
-    const key = layoutKey(visible, direction);
+    const key = JSON.stringify([layoutKey(visible, direction), topic, final]);
     if (this.running?.key === key) {
       return this.running.result;
     }
@@ -66,7 +71,7 @@ export class LayoutEngine {
       this.stop();
     }
     const elk = (this.elk = this.elk ?? new ELK({ workerUrl: worker }));
-    const result = this.layout(elk, graph, visible, direction, size).finally(() => {
+    const result = this.layout(elk, graph, visible, direction, size, topic, final).finally(() => {
       if (this.running?.result === result) {
         this.running = undefined;
       }
@@ -80,16 +85,18 @@ export class LayoutEngine {
     graph: ServiceGraph,
     visible: VisibleGraph,
     direction: Direction,
-    size: { width: number; height: number }
+    size: { width: number; height: number },
+    topic: string,
+    final: boolean
   ): Promise<Layout> {
     if (direction !== 'auto') {
       return layout(elk, graph, visible, direction);
     }
     const key = layoutKey(visible, direction);
-    if (this.direction) {
-      return { ...(await layout(elk, graph, visible, this.direction)), key };
+    if (this.selected?.topic === topic && (this.selected.final || !final)) {
+      return { ...(await layout(elk, graph, visible, this.selected.direction)), key };
     }
-    // The direction stays the same after this, because the user would not find a service again after a change.
+    // The direction stays the same for a topic, because the user would not find a service again after a change.
     const choices = await Promise.all([
       layout(elk, graph, visible, 'LR'),
       ...(visible.edges.length > MANY_EDGES ? [] : [layout(elk, graph, visible, 'TB')]),
@@ -101,7 +108,7 @@ export class LayoutEngine {
       return Math.min(1, size.width / width, size.height / height);
     };
     const down = choices.length > 1 && zoom(choices[1]) > zoom(choices[0]);
-    this.direction = down ? 'TB' : 'LR';
+    this.selected = { direction: down ? 'TB' : 'LR', topic, final };
     return { ...choices[down ? 1 : 0], key };
   }
 }
