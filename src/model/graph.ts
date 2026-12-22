@@ -328,6 +328,13 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
     calls.get(keyOf(s.id, t.id))!.failed += value;
     t.failed += value;
   });
+  // Two latencies cannot be added. The calls with all labels are most of the calls of a service, so their value counts.
+  const completeFirst = (table: Row[]) => {
+    const missing = (row: Row) =>
+      (['client', 'server'] as const).flatMap((side) => Object.values(labelsOfSide(row, side))).filter((v) => !v)
+        .length;
+    return [...table].sort((a, b) => missing(a) - missing(b));
+  };
   const addLatency = (stats: Stats | undefined, value: Row['value']) => {
     if (!stats || stats.p95 !== null || typeof value !== 'number') {
       return;
@@ -342,13 +349,13 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
   // The side without spans does not have a duration, so its histogram contains only zeros.
   const isVirtual = (x: Service) => x.kind !== 'service';
   const callLatency = (table: Row[], virtual: boolean) =>
-    table.forEach((row) => {
+    completeFirst(table).forEach((row) => {
       const sides = existing(row);
       if (sides && isVirtual(sides[1]) === virtual) {
         addLatency(calls.get(keyOf(sides[0].id, sides[1].id)), row.value);
       }
     });
-  tables.clientP95.forEach((row) => {
+  completeFirst(tables.clientP95).forEach((row) => {
     const sides = existing(row);
     const call = sides && calls.get(keyOf(sides[0].id, sides[1].id));
     if (call && call.callerP95 === null && typeof row.value === 'number' && Number.isFinite(row.value)) {
@@ -358,7 +365,7 @@ export function buildServiceGraph(tables: Tables, groupBy: string[], hosts: Know
   callLatency(tables.serverP95, false);
   callLatency(tables.clientP95, true);
   const targets = new Map(tables.total.map((row) => [serverKey(row, groupBy), serviceOf(row, 'server')]));
-  tables.serviceP95.forEach((row) => {
+  completeFirst(tables.serviceP95).forEach((row) => {
     const target = targets.get(serverKey(row, groupBy));
     addLatency(target && !isVirtual(target) ? target : undefined, row.value);
   });

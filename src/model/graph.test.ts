@@ -292,7 +292,10 @@ describe('buildServiceGraph', () => {
       row('shop/web', 'blog/api', 4),
       row('shop/web', 'shop/api', 1, incomplete),
     ];
-    const graph = build(total);
+    const p95 = [row('shop/web', 'shop/cart', 0, incomplete), row('shop/web', 'shop/cart', 0.2)];
+    const graph = build(total, { serviceP95: p95, serverP95: p95, clientP95: p95 });
+    const [call] = graph.calls;
+    expect([named(graph, 'cart').p95, call.p95, call.callerP95]).toEqual([0.2, 0.2, 0.2]);
     const found = [...graph.services.values()].filter((s) => s.name !== 'web');
     expect(found.map((s) => [s.name, s.namespace, s.rate])).toEqual([
       ['cart', 'shop', 6],
