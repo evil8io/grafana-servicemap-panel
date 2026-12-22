@@ -151,6 +151,11 @@ export interface Service extends Stats {
   requestSpans?: boolean;
   /** The errors are from the spans of the service itself. Its callers can see more errors, for example HTTP 409. */
   ownErrors?: boolean;
+  /**
+   * A database that also sends spans: most calls from other services to it are database calls. Its own spans are often in
+   * other traces, without the errors of its callers.
+   */
+  calledAsDatabase?: boolean;
   change?: Change;
   /** The complete time range, when the other values are from the last minutes. */
   average?: Stats;
@@ -163,6 +168,8 @@ export interface Call extends Stats {
   callerP95: number | null;
   /** The relation is from the traces, because the caller does not create client spans. */
   fromTraces?: boolean;
+  /** Only the caller has a span for these calls, for example because they fail before they reach the callee. */
+  onlyCaller?: boolean;
   /** The target consumes messages of the source. */
   messages?: boolean;
   /** The rate in the last day, and the time of the last messages, for a consumer that does not receive them now. */
@@ -222,6 +229,7 @@ export interface CardData extends Stats {
   /** The groups of the card that do not have a box around it, for example "prod-eu / shop". */
   place: string;
   kind: Kind | 'group';
+  calledAsDatabase?: boolean;
   /** The kind of all services in a closed group. It is "service" for a group with more than one kind. */
   groupKind?: Kind;
   /** The group with a box around the card, or an empty text. */

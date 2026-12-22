@@ -21,7 +21,7 @@ Logos show the programming language of a service, the type of a database, or the
 
 ## Positions
 
-Calls go from left to right, or from top to bottom. You can change the direction under "View".
+Calls go from left to right, or from top to bottom. The map uses the direction in which its cards are larger. It selects the direction again when you change the focus, a filter, or "Only problems". You can set a fixed direction under "View".
 
 - Databases and external hosts are in the last column. A database in the open group of its namespace stays in this group.
 - An entry point, for example a gateway, is in the first column. Clients without traces are in their own column before it.
@@ -38,7 +38,7 @@ Cards show the last 5 minutes of the time range. Tooltips and the side panel als
 
 The errors of a service come from its own spans, if you have span metrics with the status of the span. The errors of a line are the errors that the caller sees. The two can differ: for a caller, a timeout, HTTP 404, and HTTP 409 are also errors. If only the callers see errors, the side panel says so.
 
-A database does not send traces, so its callers measure its errors and latency. If only one of several callers has the problem, "start here" marks this caller and not the database. This works only if all callers use the same name for the database.
+The callers of a database measure its errors and latency, also if the database sends spans itself. If only one of several callers has the problem, "start here" marks this caller and not the database. This works only if all callers use the same name for the database.
 
 By default, the map compares with two periods: the period directly before the time range, and the same time one day earlier. The better values of the two are the normal state. So an incident that started a few hours ago does not look normal. The latency of a period in which most calls failed does not count, because failed calls are often fast. Errors count one level less if they did not at least double, if the difference is below 1 percentage point, or if chance explains it. So a service that always has 8 % errors is orange and not red.
 
@@ -104,7 +104,7 @@ Without a limit or a request, you see the used amount. Only containers with a CP
 
 The section is closed for a healthy service, with the highest memory next to the title. It opens, and the list of findings above it gets a line, if a container uses at least 90 % of its memory limit, or if more than 25 % of its CPU periods are throttled. The 25 % is the default of the alert `CPUThrottlingHigh` in kubernetes-mixin. The color of the service on the map does not change.
 
-Databases, hosts, and callers without spans do not have this section, because the panel does not know their pods. For a service with more than 200 pods in one namespace, the panel reads 200 of them, and the running pods come first.
+Databases without spans, hosts, and callers without spans do not have this section, because the panel does not know their pods. For a service with more than 200 pods in one namespace, the panel reads 200 of them, and the running pods come first.
 
 ## Proxies without client spans
 
@@ -132,5 +132,6 @@ With a Tempo data source, a focus with more than one step shows only services fr
 - "Ignore calls longer than" applies only to the latency. Throughput and errors still count long calls.
 - Databases, message brokers, and hosts with a Kubernetes DNS name are in the group of their namespace and in the cluster of their caller. The same applies to a short name such as `postgres` and to the IP address of a Kubernetes Service, if `kube_service_info` contains the service. For a short name, `target_info` is also sufficient. The panel looks only in the cluster of the caller. For this, the map needs groups for a cluster label that the metric also contains. Without these groups, an address stays an address. The same applies to a caller outside Kubernetes.
 - A database that has only the name of its type, for example `postgresql`, is in the group of its caller. The spans of the caller then do not contain an address, so two namespaces can use different databases.
+- A line can show calls that only the caller sees, for example calls that fail before they reach the callee. Tempo adds this line if the span of the caller contains the name of the callee, for example in `peer.service`. The side panel then says that the caller measured the values, and the traces and errors come from the caller.
 - A message broker calls its consumers. The map shows it one time if the consumer uses the name of a service in its own namespace, or a name with the namespace, for example `nats.messaging`.
 - Repeated panels share one view, because Grafana gives them the same panel ID.

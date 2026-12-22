@@ -105,6 +105,8 @@ export type Logos = Map<string, string>;
  */
 export function logosOf(graph: ServiceGraph, info: Row[], systems: Row[]): Logos {
   const logos: Logos = new Map();
+  // The instrumentation can detect a wrong type for a single call, so the type with the most series is first.
+  const types = [...systems].sort((a, b) => Number(b.value) - Number(a.value));
   const jobs = byJob(graph);
   const clouds = new Map<string, Set<string>>();
   info.forEach((row) =>
@@ -121,7 +123,7 @@ export function logosOf(graph: ServiceGraph, info: Row[], systems: Row[]): Logos
   );
   const bySystem = (s: Service) => {
     const names = new Set(s.identities.map((i) => i.name));
-    const row = systems.find(
+    const row = types.find(
       (r) =>
         Object.entries(r).some(([label, value]) => label !== 'system' && names.has(String(value))) &&
         inSameGroup(
@@ -133,7 +135,7 @@ export function logosOf(graph: ServiceGraph, info: Row[], systems: Row[]): Logos
     return row && byWord(SYSTEMS, String(row.system));
   };
   graph.services.forEach((s) => {
-    if (s.kind === 'database' || s.kind === 'broker') {
+    if (s.kind === 'database' || s.kind === 'broker' || s.calledAsDatabase) {
       const logo = bySystem(s) ?? byWord(SYSTEMS, s.name);
       if (logo) {
         logos.set(s.id, logo);

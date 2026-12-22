@@ -10,6 +10,7 @@ jest.mock('elkjs/lib/elk-api', () => {
     default: class {
       private elk = new Bundled();
       layout = (graph: unknown) => this.elk.layout(graph);
+      terminateWorker() {}
     },
   };
 });
@@ -25,7 +26,7 @@ const row = (client: string, server: string, type = ''): Row => {
 const place = async (total: Row[], direction: Direction = 'LR') => {
   const graph = buildServiceGraph({ ...NO_TABLES, total }, ['cluster', 'service_namespace']);
   const visible = buildVisibleGraph(graph, new Map(), 100, limits);
-  const layout = await new LayoutEngine().run(graph, visible, direction, { width: 1000, height: 700 });
+  const layout = await new LayoutEngine().run(graph, visible, direction, { width: 1000, height: 700 }, '', true);
   const box = (title: string) => {
     const card = [...visible.cards.values()].find((c) => c.title === title);
     const group = [...visible.open.keys()].find((id) => graph.groups.get(id)!.title === title);
@@ -33,6 +34,41 @@ const place = async (total: Row[], direction: Direction = 'LR') => {
   };
   return { layout, visible, box };
 };
+
+const chain = (...names: string[]) => names.slice(1).map((name, i) => row(`eu/a/${names[i]}`, `eu/a/${name}`));
+
+describe('automatic direction', () => {
+  const engine = new LayoutEngine();
+  const run = async (total: Row[], topic: string, final = true) => {
+    const graph = buildServiceGraph({ ...NO_TABLES, total }, ['cluster', 'service_namespace']);
+    const visible = buildVisibleGraph(graph, new Map(), 100, limits);
+    const { boxes } = await engine.run(graph, visible, 'auto', { width: 1000, height: 700 }, topic, final);
+    const [first, last] = ['a', 'b'].map((name) => {
+      const card = [...visible.cards.values()].find((c) => c.title === name)!;
+      return boxes.get(card.id)!;
+    });
+    return last.y > first.y ? 'TB' : 'LR';
+  };
+
+  it('stays the same for a topic, and is selected again for another topic', async () => {
+    const wide = chain('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h');
+    expect(await run(chain('a', 'b'), 'all')).toBe('LR');
+    expect(await run(wide, 'all')).toBe('LR');
+    expect(await run(wide, 'focus')).toBe('TB');
+    expect(await run(chain('a', 'b'), 'focus')).toBe('TB');
+    // The map is not complete during a search. A search after a refresh does not change the direction.
+    expect(await run(chain('a', 'b'), 'other', false)).toBe('LR');
+    expect(await run(wide, 'other')).toBe('TB');
+    expect(await run(chain('a', 'b'), 'other', false)).toBe('TB');
+  });
+
+  it('calculates the layout again when a search ends during the calculation', async () => {
+    const searching = run(chain('a', 'b'), 'new', false).catch(() => undefined);
+    expect(await run(chain('a', 'b'), 'new')).toBe('LR');
+    await searching;
+    expect(await run(chain('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'), 'new')).toBe('LR');
+  });
+});
 
 describe('layout', () => {
   const calls = [

@@ -6,11 +6,15 @@ import { labelTitles, namesOf } from './names';
 import {
   anySpanInGroup,
   attributesOf,
+  callsToHosts,
   causeQuery,
+  compareRelation,
   exceptionQuery,
   hostsInTraces,
+  relationExceptions,
   relationQuery,
   serviceExceptions,
+  slowRelation,
   withoutSplitNames,
 } from './traceql';
 import { defaultView, fromParam, toParam } from './urlState';
@@ -112,6 +116,42 @@ describe('TraceQL', () => {
       '{ resource.service.name = "web" && resource.service.namespace = "shop" && (kind = client || kind = producer) } &> ' +
         '{ resource.service.name = "cart" && resource.service.namespace = "shop" && (kind = server || kind = consumer) }'
     );
+  });
+
+  it('finds the calls to a database with spans in the spans of its callers', () => {
+    const host = '10.0.0.7:5432';
+    const orders = service('orders', {
+      calledAsDatabase: true,
+      identities: [
+        { name: host, labels: {}, side: 'server' },
+        { name: 'orders', labels: { service_namespace: 'shop' } },
+      ],
+    });
+    const [web, user] = [service('web'), service('user', { kind: 'client' })];
+    const peers = ['peer.service'];
+    const caller = `span.peer.service = "${host}"`;
+    const [slow, compared] = [slowRelation, compareRelation].map((query) => query(web, orders, 1, peers, none));
+    for (const query of [
+      relationQuery(web, orders, true, peers, none),
+      relationExceptions(web, orders, peers, none),
+      serviceExceptions(orders, peers, none),
+      exceptionQuery(orders, { type: 'Timeout', message: '' }, peers, none),
+      callsToHosts([orders, web, user], peers)[0],
+      slow,
+      compared,
+    ]) {
+      expect(query).toContain(caller);
+      expect(query).toContain('span.network.peer.address = "10.0.0.7"');
+      expect(query).not.toContain('resource.service.name = "orders"');
+    }
+    // A client without spans and a proxy do not have a client span.
+    expect(relationQuery(user, orders, true, peers, none)).toContain('resource.service.name = "orders"');
+    expect(relationQuery(web, orders, true, peers, none, undefined, { fromTraces: true })).toContain(
+      'resource.service.name = "orders"'
+    );
+    const other = service('billing', { kind: 'database' });
+    expect(callsToHosts([orders, other], peers)).toEqual(callsToHosts([other, orders], peers));
+    expect(callsToHosts([web, user], peers)).toEqual([]);
   });
 
   it('finds the consumers of a broker with and without spans of its own', () => {

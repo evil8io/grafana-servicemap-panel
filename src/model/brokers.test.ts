@@ -108,6 +108,30 @@ describe('withProducers', () => {
     expect([...graph.services.values()].filter((s) => s.name === 'kafka')).toHaveLength(1);
   });
 
+  it('does not show the client of a broker as a broker because of the answers of the broker', () => {
+    const named = (service_name: string, server: string, value: number) =>
+      span(value, { service_name, peer_service: server });
+    const labels = [...LABELS, 'peer.service'];
+    const http = row('web', 'orders', '', 50, consumer);
+    const falseRows = [row('kafka', 'orders', 'virtual_node', 1), row('kafka', 'exporter', 'virtual_node', 2)];
+    const answers = [named('kafka', 'orders', 1), named('kafka', 'exporter', 2)];
+    const load = (...sent: Row[]) => graphOf([http, ...falseRows], [...sent, ...answers], answers, labels);
+    for (const sent of [
+      [named('orders', 'kafka', 9), named('kafka', 'kafka', 5)],
+      [named('orders', 'kafka', 0.5), named('mail', 'kafka', 0.1)],
+    ]) {
+      const graph = load(...sent);
+      const { orders, exporter } = services(graph);
+      expect(orders).toMatchObject({ kind: 'service', rate: 50, failed: 50 });
+      const brokers = [...graph.services.values()].filter((s) => s.producerSpans);
+      expect(brokers.map((s) => s.name)).toEqual(['kafka']);
+      expect(exporter).toBeUndefined();
+    }
+    // A broker that sends messages to another broker does not get messages from it.
+    const bridge = [named('orders', 'local', 9), named('local', 'central', 9), named('web', 'central', 1)];
+    expect(graphOf([http], bridge, [], labels).calls.map((c) => c.rate)).toEqual([50, 9, 9, 1]);
+  });
+
   it('does not change a database with the same name', () => {
     const graph = graphOf([row('orders', 'redis', 'database', 5)], [span(3, { messaging_system: 'redis' })]);
     expect([...graph.services.values()].filter((s) => s.name === 'redis').map((s) => [s.kind, s.rate])).toEqual([

@@ -109,7 +109,8 @@ export function columnsOf(
 }
 
 /** A closed group that contains only databases is at the same location as a database. */
-const kindOf = (c: CardData) => (c.kind === 'group' ? (c.groupKind ?? 'service') : c.kind);
+const kindOf = (c: CardData) =>
+  c.calledAsDatabase ? 'database' : c.kind === 'group' ? (c.groupKind ?? 'service') : c.kind;
 
 export const GAP = 20;
 export interface Item {

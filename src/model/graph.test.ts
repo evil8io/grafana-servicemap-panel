@@ -206,6 +206,22 @@ describe('buildServiceGraph', () => {
     expect(names(['service_namespace'], [])[0]).toEqual(['10.0.0.7', '']);
   });
 
+  it('shows a message broker one time when its own spans contain its name as the caller', () => {
+    const virtual = { connection_type: 'virtual_node' };
+    const total = [row('shop/cart', 'shop/kafka', 5), row('kafka', 'shop/kafka', 40, virtual)];
+    const hosts = [hostsOfJobs([{ job: 'shop/kafka' }], [])];
+    const graph = buildServiceGraph(tables(total), ['cluster', 'service_namespace'], hosts);
+    expect([...graph.services.values()].map((s) => s.name).sort()).toEqual(['cart', 'kafka']);
+    // An HTTP server can also have its own address in its spans. That address does not show who calls it.
+    const web = [row('shop/cart', 'shop/web', 5), row('web', 'shop/web', 40, virtual)];
+    const other = buildServiceGraph(
+      tables(web),
+      ['cluster', 'service_namespace'],
+      [hostsOfJobs([{ job: 'shop/web' }], [])]
+    );
+    expect(other.calls.filter((c) => c.source === c.target)).toEqual([]);
+  });
+
   it('shows a message broker with spans of its own one time, in its namespace', () => {
     const total = [
       row('user', 'shop/nats', 1, { connection_type: 'virtual_node' }),
@@ -801,6 +817,48 @@ describe('scope', () => {
     expect(filter('service', '=~', 'o.*')).toBe(3);
     expect(filter('service', '!=', 'one')).toBe(0);
     expect(filter('team', '=', 'x')).toBe(0);
+  });
+
+  it('uses the group on the map for a filter when the metrics do not contain the namespace of a database', () => {
+    const total = [row('shop/cart', 'postgres', 1, { connection_type: 'database' })];
+    const contextIn = (groupBy: string[], label: string, value: string) => {
+      const found = buildServiceGraph(tables(total), groupBy, [hostsOfJobs([{ job: 'shop/postgres' }], [])]);
+      return contextOf(found, [{ label, operator: '=', value }], '').map((id) => found.services.get(id)!.name);
+    };
+    const context = (label: string, value: string) => contextIn(['cluster', 'service_namespace'], label, value);
+    expect(contextIn(['cluster'], 'service_namespace', 'shop')).toEqual([]);
+    expect(context('service_namespace', 'shop')).toEqual([]);
+    expect(context('cluster', 'eu')).toEqual([]);
+    expect(context('service_namespace', 'blog').sort()).toEqual(['cart', 'postgres']);
+  });
+
+  it('keeps a database that sends its own traces and is in the traces of its callers', () => {
+    const total = [
+      row('a/api', 'a/worker', 1),
+      row('a/worker', 'orders', 1, { connection_type: 'database' }),
+      row('orders', 'a/backup', 0.01),
+    ];
+    const found = build(total);
+    const focus = [named(found, 'api').id];
+    const list = (hosts?: string[]) =>
+      names(focusOn(inTraces(found, focus, new Set(['api', 'worker']), hosts && new Set(hosts)), focus, 0));
+    expect(named(found, 'orders').kind).toBe('service');
+    expect(list(['orders'])).toContain('orders');
+    expect(list([])).not.toContain('orders');
+    // Without the hosts in the traces, the panel does not know which databases to hide.
+    expect(list()).toContain('orders');
+    // A service with the name of a database is not in the traces because of the database.
+    const other = build([row('a/api', 'a/worker', 1), row('a/worker', 'a/cart', 1), row('a/cart', 'b/orders', 1)]);
+    const api = [named(other, 'api').id];
+    const kept = inTraces(other, api, new Set(['api', 'worker', 'cart']), new Set(['orders']));
+    expect(names(focusOn(kept, api, 0))).not.toContain('orders');
+    // One service calls the database and the service.
+    const both = build([
+      row('a/api', 'a/worker', 1),
+      row('a/worker', 'orders', 1, { connection_type: 'database' }),
+      row('a/worker', 'b/orders', 1),
+    ]);
+    expect([...both.services.values()].filter((s) => s.calledAsDatabase)).toEqual([]);
   });
 
   it('runs only simple regular expressions', () => {

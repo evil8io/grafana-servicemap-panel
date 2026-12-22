@@ -91,11 +91,15 @@ export const Card = memo(function Card({ data }: NodeProps) {
   const border = problemColor(theme, card.level);
   const quiet = card.kind === 'host' || card.kind === 'client';
   const slow = slowLevel(card, limits);
+  const failing = errorLevel(card, limits);
   const left = group
     ? `${card.size} ${card.words}`
     : card.rate === null
       ? `calls ${shortRate(card.out)}`
       : shortRate(card.rate) + (card.p95 === null && !card.long ? '' : ` · ${latencyText(card)}`);
+  // The card does not have space for all values of a slow service. The values that cause its color are the most important.
+  const shown = slow > 0 && failing > 1 && !group ? latencyText(card) : left;
+  const withErrors = !group && card.failed > 0 && (!slow || failing > 1);
   const shadow = group
     ? `0 4px 0 -1px ${planeColor(theme)}, 0 4px 0 0 ${border ?? theme.colors.border.strong}`
     : undefined;
@@ -144,7 +148,7 @@ export const Card = memo(function Card({ data }: NodeProps) {
         <span className={s.logo} style={{ color: focused ? theme.colors.primary.text : theme.colors.text.secondary }}>
           <Logo
             name={focused ? undefined : logo}
-            icon={focused ? 'crosshair' : ICONS[card.kind]}
+            icon={focused ? 'crosshair' : ICONS[card.calledAsDatabase ? 'database' : card.kind]}
             size={logo && !focused ? 20 : 16}
           />
         </span>
@@ -169,16 +173,13 @@ export const Card = memo(function Card({ data }: NodeProps) {
             </span>
           )}
           <span className={s.values}>
-            <span className={s.left}>
-              {left}
-              {slow > 0 && (
-                <strong style={{ color: problemText(theme, slow) }}>
-                  {' '}
-                  <Icon name="arrow-up" size="xs" />
-                  {slowerText(card.change)}
-                </strong>
-              )}
-            </span>
+            <span className={s.left}>{shown}</span>
+            {slow > 0 && (
+              <strong className={s.slower} style={{ color: problemText(theme, slow) }}>
+                <Icon name="arrow-up" size="xs" />
+                {slowerText(card.change)}
+              </strong>
+            )}
             <span className={s.right}>
               {group && card.slow > 0 && (
                 <span style={{ color: problemText(theme, card.level) }}>
@@ -190,11 +191,8 @@ export const Card = memo(function Card({ data }: NodeProps) {
                   <Icon name={icon ?? 'exclamation-triangle'} size="xs" /> {card.failing}
                 </span>
               )}
-              {!group && card.failed > 0 && (
-                <span
-                  className={cx(card.change?.errors && s.strong)}
-                  style={{ color: problemText(theme, errorLevel(card, limits)) }}
-                >
+              {withErrors && (
+                <span className={cx(card.change?.errors && s.strong)} style={{ color: problemText(theme, failing) }}>
                   {card.change?.errors && <Icon name="arrow-up" size="xs" />}
                   {shareText(card)}
                 </span>
@@ -448,14 +446,21 @@ const styles = (theme: GrafanaTheme2) => ({
   }),
   values: css({
     display: 'flex',
-    justifyContent: 'space-between',
-    gap: 8,
+    gap: 4,
     fontSize: 12,
     color: theme.colors.text.secondary,
     whiteSpace: 'nowrap',
   }),
   left: css({ overflow: 'hidden', textOverflow: 'ellipsis' }),
-  right: css({ display: 'inline-flex', alignItems: 'center', flexShrink: 0, gap: 4 }),
+  slower: css({ flexShrink: 0 }),
+  right: css({
+    display: 'inline-flex',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 4,
+    marginLeft: 'auto',
+    paddingLeft: 4,
+  }),
   strong: css({ fontWeight: 600 }),
   // The lines of the calls look like borders, so a group does not have a border.
   plane: css({ width: '100%', height: '100%', borderRadius: 6, background: planeColor(theme) }),

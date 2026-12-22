@@ -97,14 +97,17 @@ describe('findings', () => {
       callerP95: null,
       change: { isNew: false, errors: false, slower: 1, earlier: stats(1, 0, 0.01) },
     });
-    const lines = (...calls: Array<ReturnType<typeof caller>>) => {
+    const linesOf = (own: Service, ...calls: Array<ReturnType<typeof caller>>) => {
       const services = new Map(calls.map((c) => [c.source, { id: c.source, name: c.source } as Service]));
-      return findings(database, { ...graph, calls, services }, { origin: { kind: 'latency' } }, limits, {}, text).slice(
+      return findings(own, { ...graph, calls, services }, { origin: { kind: 'latency' } }, limits, {}, text).slice(
         0,
         2
       );
     };
-    const first = 'cart does not send traces, so its callers measured these values.';
+    const lines = (...calls: Array<ReturnType<typeof caller>>) => linesOf(database, ...calls);
+    const withSpans = { ...database, kind: 'service' as const, calledAsDatabase: true };
+    const first = 'The callers of cart measured these values, not cart itself.';
+    expect(linesOf(withSpans, caller('a', 4))[0]).toBe(first);
     expect(lines(caller('a', 4), caller('b', 3))).toEqual([
       first,
       'All 2 callers see the problem, which points to cart.',
@@ -134,9 +137,44 @@ describe('findings', () => {
     }));
     const services = new Map(calls.map((c) => [c.source, { id: c.source, name: c.source } as Service]));
     expect(findings(database, { ...graph, calls, services }, undefined, limits, {}, text)).toEqual([
-      'cart does not send traces, so its callers measured these values.',
+      'The callers of cart measured these values, not cart itself.',
       'Only caller 0 of 2 callers sees the problem, which points to it and not to cart.',
     ]);
+  });
+
+  it('does not blame a service when the calls to its callees explain most of its errors', () => {
+    const failing = service(stats(40, 1, 0.1), {});
+    const linesOf = (own: Service, ...failed: number[]) => {
+      const calls = failed.map((x, i) => ({
+        ...stats(20, x, 0.1),
+        source: 'cart',
+        target: `callee ${i}`,
+        callerP95: null,
+      }));
+      const services = new Map(calls.map((c) => [c.target, { id: c.target, name: c.target } as Service]));
+      return findings(own, { ...graph, calls, services }, { origin: { kind: 'errors' } }, limits, {}, text);
+    };
+    const lines = (...failed: number[]) => linesOf(failing, ...failed);
+    const here = 'The errors likely start here, not in a service it calls.';
+    expect(lines()).toEqual([here]);
+    expect(lines(0.2, 0.1)).toEqual([here]);
+    expect(lines(0.15, 0, 0.5)).toEqual([
+      'The calls to callee 2 and callee 0 also fail, 0.65 per second. This can explain most of the 1.0 errors per second here.',
+    ]);
+    // A retry of the service itself is not a failed callee. Failed callees do not explain a slow service.
+    const loop = { ...stats(20, 1, 0.1), source: 'cart', target: 'cart', callerP95: null };
+    const own = new Map([['cart', failing]]);
+    expect(
+      findings(failing, { ...graph, calls: [loop], services: own }, { origin: { kind: 'errors' } }, limits, {}, text)
+    ).toEqual([here]);
+    const callee = { ...loop, target: 'stock' };
+    const two = new Map([...own, ['stock', { id: 'stock', name: 'stock' } as Service]]);
+    expect(
+      findings(failing, { ...graph, calls: [callee], services: two }, { origin: { kind: 'latency' } }, limits, {}, text)
+    ).toEqual(['The slowdown likely starts here, not in a service it calls.']);
+    // Only the callers of the service see the errors.
+    expect(linesOf(service(stats(40, 0, 0.1), {}), 4)).toEqual([here]);
+    expect(linesOf(service(stats(0.004, 0.004, 0.1), {}), 0.004)[0]).toContain('fail, <0.01 per second');
   });
 
   it('explains the limits of the pods, also for a service without errors', () => {

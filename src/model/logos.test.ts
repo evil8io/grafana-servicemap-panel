@@ -45,6 +45,20 @@ describe('logosOf', () => {
     });
   });
 
+  it('uses the database type of most spans, also for a database that sends spans itself', () => {
+    const rows = [call('main', 'database'), { client: 'main', server: 'backup', value: 0.1 }];
+    const graph = buildServiceGraph({ ...NO_TABLES, total: rows }, []);
+    const main = [...graph.services.values()].find((s) => s.name === 'main')!;
+    expect(main).toMatchObject({ kind: 'service', calledAsDatabase: true });
+    // The instrumentation can detect a wrong type for a single call.
+    const types = [
+      { system: 'couchbase', server_address: 'main', value: 1 },
+      { system: 'postgresql', server_address: 'main', value: 9 },
+    ];
+    const languages = [{ job: 'shop/main', telemetry_sdk_language: 'python', value: 1 }];
+    expect(logosOf(graph, languages, types).get(main.id)).toBe('postgresql');
+  });
+
   it('shows a text for a cloud without a free logo, and Kubernetes for a cluster without a cloud', () => {
     expect(logos(['k8s_cluster_name'], info('aws')).eu).toBe('AWS');
     expect(logos(['k8s_cluster_name'], []).eu).toBe('kubernetes');

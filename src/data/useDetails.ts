@@ -4,10 +4,11 @@ import { inSameGroup, restartEvents, ServiceEvent, versionEvents } from '../mode
 import { Exception, groupExceptions, latestOf, servicesOf, TraceInfo } from '../model/exceptions';
 import { brokerQueries } from '../model/brokers';
 import { Difference, differences } from '../model/compare';
-import { Row } from '../model/graph';
+import { measuredByCallers, Row } from '../model/graph';
 import { jobOf, logLabels, LOGS_APP, logql, traceLogql } from '../model/links';
 import { label, Names, namesOf } from '../model/names';
 import { ownGroups, PodList, podMatchers, podsOf } from '../model/pods';
+import { UNKNOWN_CALLER } from '../model/hosts';
 import { both, identitySelectors, latency, relationSelectors, sumRate, timeSpent } from '../model/promql';
 import { groupSlow, SlowOperation } from '../model/slow';
 import { causeAttributes, causeText, errorCauses, errorsByVersion, incomingQueries } from '../model/spanMetrics';
@@ -75,6 +76,12 @@ export const serviceSelectors = (names: Names, s: Service) =>
   s.rate === null || s.requestSpans
     ? { side: 'client' as const, matchers: identitySelectors(names, 'client', s.identities) }
     : { side: 'server' as const, matchers: identitySelectors(names, 'server', s.identities) };
+
+/** The root spans of a database and the spans of its callers are the same calls, so the graphs show only the callers. */
+export const graphSelectors = (names: Names, s: Service) => {
+  const { matchers } = serviceSelectors(names, s);
+  return s.calledAsDatabase && s.rate !== null ? both(matchers, [`client!="${UNKNOWN_CALLER}"`]) : matchers;
+};
 
 interface Queries {
   rate: string;
@@ -144,7 +151,7 @@ export function useGraphs(
     times.p50 = latency(virtual ? 'client' : 'server', matchers, window, [], metadata.latency, 0.5);
   }
   const byVersion =
-    more.service?.kind === 'service' && metadata.spans
+    more.service && !measuredByCallers(more.service) && metadata.spans
       ? errorsByVersion(metadata.spans, metadata.spanNames, more.service.name, more.service.identities[0].labels)
       : '';
   const key = JSON.stringify([source, exprs, times, byVersion, range.from.valueOf(), range.to.valueOf()]);
@@ -170,7 +177,7 @@ export function useGraphs(
 
 export function useCauses(source: Source, range: TimeRange, metadata: Metadata, service?: Service) {
   const expr =
-    service?.kind === 'service' && metadata.spans && service.failed
+    service && !measuredByCallers(service) && metadata.spans && service.failed
       ? errorCauses(
           metadata.spans,
           metadata.spanNames,

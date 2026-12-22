@@ -115,7 +115,7 @@ test.describe('demo shop', () => {
         (rows, wanted) =>
           (rows as HTMLTableRowElement[])
             .filter((r) => r.cells[1].innerText.trim() === wanted)
-            .map((r) => r.cells[2].innerText)
+            .map((r) => r.cells[2].textContent)
             .sort(),
         name
       );

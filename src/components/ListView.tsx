@@ -6,7 +6,7 @@ import { summarize } from '../model/events';
 import { errorLevel, errorShare, levelOf, Limits, slowLevel } from '../model/graph';
 import { Logos } from '../model/logos';
 import { Marks, Service, ServiceGraph } from '../types';
-import { ICONS, originText } from './Elements';
+import { ICONS, MiddleText, originText } from './Elements';
 import { Logo } from './Logo';
 import { latencyText, rateText, shareText, slowerText } from './format';
 import { EVENT_ICON, eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
@@ -27,6 +27,10 @@ interface Row {
 const byValue = (a: { original: Row }, b: { original: Row }, id: string) =>
   (a.original[id as 'rate'] ?? 0) - (b.original[id as 'rate'] ?? 0) || 0;
 
+/** The width of the columns without the name and the group. */
+const OTHER_COLUMNS = 480;
+const MIN_NAMES = 180;
+
 interface Props {
   graph: ServiceGraph;
   marks: Map<string, Marks>;
@@ -42,6 +46,8 @@ interface Props {
 
 export function ListView(props: Props) {
   const { graph, marks, logos, causeLabels, limits, selected, timeZone, width, height, onSelect } = props;
+  // A long name must not move the throughput, the latency, and the errors out of the list.
+  const names = Math.max(MIN_NAMES, width - OTHER_COLUMNS);
   const s = useStyles2(styles);
   const theme = useTheme2();
   const data = useMemo<Row[]>(
@@ -89,14 +95,27 @@ export function ListView(props: Props) {
           <button
             type="button"
             className={s.name}
+            aria-label={r.name}
             aria-current={r.id === selected || undefined}
             onClick={() => onSelect(r.id)}
           >
-            <Logo name={logos.get(r.id)} icon={ICONS[r.service.kind]} size={logos.has(r.id) ? 18 : 16} /> {r.name}
+            <Logo name={logos.get(r.id)} icon={ICONS[r.service.kind]} size={logos.has(r.id) ? 18 : 16} />
+            <span className={s.text} style={{ maxWidth: names * 0.6 }} title={r.name}>
+              <MiddleText text={r.name} />
+            </span>
           </button>
         ),
       },
-      { id: 'group', header: 'Group', sortType: 'string' },
+      {
+        id: 'group',
+        header: 'Group',
+        sortType: 'string',
+        cell: ({ row: { original: r } }) => (
+          <span className={s.text} style={{ maxWidth: names * 0.4 }} title={r.group}>
+            <MiddleText text={r.group} />
+          </span>
+        ),
+      },
       {
         id: 'rate',
         header: 'Throughput',
@@ -151,7 +170,7 @@ export function ListView(props: Props) {
         ),
       },
     ],
-    [causeLabels, limits, logos, onSelect, s, selected, theme, timeZone]
+    [causeLabels, limits, logos, names, onSelect, s, selected, theme, timeZone]
   );
   const sort = useMemo(() => [{ id: 'level', desc: true }], []);
   return (
@@ -177,6 +196,10 @@ const styles = (theme: GrafanaTheme2) => ({
     th: { position: 'sticky', top: 0, zIndex: 1, background: theme.colors.background.primary },
   }),
   state: css({ display: 'inline-flex', alignItems: 'center', verticalAlign: 'middle', gap: theme.spacing(1) }),
+  text: css({
+    display: 'inline-flex',
+    verticalAlign: 'middle',
+  }),
   name: css({
     display: 'inline-flex',
     alignItems: 'center',

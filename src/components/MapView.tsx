@@ -45,7 +45,10 @@ const MIN_FIT_ZOOM = 0.4;
 /** The zoom for a card that the search or the side panel selects. */
 const READ_ZOOM = 0.65;
 const MIN_OVERVIEW_WIDTH = 560;
+/** The row below the map contains the buttons, the text about the values, and the overview map. */
 const STATUS_HEIGHT = 36;
+const CONTROLS_WIDTH = 116;
+const OVERVIEW_WIDTH = 160;
 // Above this number of elements, React Flow draws only the visible part of the map.
 const MANY_ELEMENTS = 400;
 
@@ -62,6 +65,10 @@ interface Props {
   direction: Direction;
   /** The map shows all services again when this key changes. New values of the same services do not move the map. */
   fitKey: string;
+  /** The automatic direction is selected again when this key changes. A group that opens does not change it. */
+  topic: string;
+  /** True while the panel searches the services of the focus. The map is then not complete. */
+  searching: boolean;
   /** The group that the user opened or closed. */
   anchor?: string;
   /** The services in the focus. */
@@ -69,7 +76,7 @@ interface Props {
   logos: Logos;
   causeLabels: boolean;
   /** The text about the number of services and the time of the values. */
-  status: React.ReactNode;
+  status: string;
   /** The name of a service in the focus that is not on the map. */
   missing?: string;
   /** Removes the search, the filters, and the focus. It is undefined without them. */
@@ -94,6 +101,8 @@ export function MapView(props: Props) {
     visible,
     direction,
     fitKey,
+    topic,
+    searching,
     anchor,
     focused,
     logos,
@@ -117,7 +126,7 @@ export function MapView(props: Props) {
   const flow = useReactFlow();
   const container = useRef<HTMLDivElement>(null);
   const engine = useRef<LayoutEngine>(undefined);
-  const last = useRef<{ layout: Layout; fitKey: string }>(undefined);
+  const last = useRef<{ layout: Layout; fitKey: string; topic: string; final: boolean }>(undefined);
   const found = useRef(-1);
   const size = useRef({ width, height });
   /** True after the user moved or zoomed the map. */
@@ -218,7 +227,8 @@ export function MapView(props: Props) {
   useEffect(() => {
     // The only outer group does not have a box. Then the map shows the service that the user selected.
     const target = anchor && (shownAs(graph, visible, anchor) ?? (selectedId && visible.cards.get(selectedId)?.id));
-    if (last.current?.layout.key === layoutKey(visible, direction)) {
+    const same = last.current?.topic === topic && (last.current.final || searching);
+    if (last.current?.layout.key === layoutKey(visible, direction) && (same || direction !== 'auto')) {
       if (last.current.fitKey !== fitKey) {
         last.current.fitKey = fitKey;
         show(last.current.layout, visible, target);
@@ -227,11 +237,11 @@ export function MapView(props: Props) {
       return;
     }
     let current = true;
-    engine.current!.run(graph, visible, direction, size.current).then(
+    engine.current!.run(graph, visible, direction, size.current, topic, !searching).then(
       (layout) => {
         if (current) {
           const move = last.current?.fitKey !== fitKey;
-          last.current = { layout, fitKey };
+          last.current = { layout, fitKey, topic, final: !searching || (same && last.current!.final) };
           setPlaced({ layout, visible, graph });
           onError('');
           if (move) {
@@ -246,7 +256,7 @@ export function MapView(props: Props) {
     };
     // The anchor and the selection belong to the fitKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph, visible, direction, fitKey, show, onError]);
+  }, [graph, visible, direction, fitKey, topic, searching, show, onError]);
 
   // After a change of the size, the map shows all services again, except when the user selected another part.
   useEffect(() => {
@@ -492,6 +502,7 @@ export function MapView(props: Props) {
       [placed, width, height]
     )
   );
+  const overview = large && width >= MIN_OVERVIEW_WIDTH;
 
   return (
     <div
@@ -574,7 +585,12 @@ export function MapView(props: Props) {
         onEdgeMouseMove={(e, x) => pointTo(e, { edge: x.id })}
         onEdgeMouseLeave={() => setHover(undefined)}
       >
-        <Controls showInteractive={false} showFitView={false}>
+        <Controls
+          orientation="horizontal"
+          showInteractive={false}
+          showFitView={false}
+          style={{ margin: '0 0 5px 8px' }}
+        >
           <ControlButton
             title="Show the complete map"
             aria-label="Show the complete map"
@@ -591,7 +607,7 @@ export function MapView(props: Props) {
             <Icon name="question-circle" />
           </ControlButton>
         </Controls>
-        {large && width >= MIN_OVERVIEW_WIDTH && (
+        {overview && (
           <MiniMap
             pannable
             zoomable
@@ -600,7 +616,7 @@ export function MapView(props: Props) {
               moved.current = true;
               flow.setCenter(x, y, { zoom: flow.getZoom(), duration: 250 });
             }}
-            style={{ width: 160, height: 110 }}
+            style={{ width: OVERVIEW_WIDTH, height: 110 }}
             bgColor={theme.colors.background.secondary}
             maskColor={theme.isDark ? 'rgba(0, 0, 0, 0.5)' : 'rgba(0, 0, 0, 0.12)'}
             nodeStrokeWidth={0}
@@ -612,7 +628,15 @@ export function MapView(props: Props) {
           />
         )}
       </ReactFlow>
-      {!empty && <div className={s.status}>{status}</div>}
+      {!empty && (
+        <div
+          className={s.status}
+          style={{ maxWidth: width - CONTROLS_WIDTH - (overview ? OVERVIEW_WIDTH + 28 : 76) }}
+          title={status}
+        >
+          {status}
+        </div>
+      )}
       {hint && <div className={s.hint}>Hold Ctrl and scroll to zoom. Drag to move the map.</div>}
       {legend && <Legend limits={limits} onClose={() => setLegend(false)} />}
       {hover && placed && (
@@ -640,19 +664,19 @@ const styles = (theme: GrafanaTheme2) => ({
       color: theme.colors.text.primary,
     },
   }),
-  // The controls are on the left.
   status: css({
     position: 'absolute',
-    left: 52,
-    bottom: 12,
+    left: CONTROLS_WIDTH,
+    bottom: 7,
     zIndex: 5,
-    maxWidth: 'calc(100% - 240px)',
     padding: '2px 8px',
     borderRadius: theme.shape.radius.default,
     background: theme.colors.background.primary,
     fontSize: 12,
     color: theme.colors.text.secondary,
-    pointerEvents: 'none',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
   }),
   hint: css({
     position: 'absolute',

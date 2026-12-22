@@ -127,6 +127,26 @@ export function brokerQueries(p: Producers, broker: Identity[], producer: Identi
 const text = (x: Row[string]) => (x === null || x === undefined ? '' : String(x));
 
 /**
+ * The services that only get answers of a broker. The eBPF instrumentation can count such an answer as a message from the
+ * broker to its client. The client is then not a broker.
+ */
+function clientsOfBrokers(relations: Row[]): Set<string> {
+  const received = new Map<string, Map<string, number>>();
+  relations.forEach((row) => {
+    const [client, server] = [text(row.client), text(row.server)];
+    if (client !== server) {
+      const producers = received.get(server) ?? new Map<string, number>();
+      received.set(server, producers.set(client, (producers.get(client) ?? 0) + (Number(row.value) || 0)));
+    }
+  });
+  const isClient = (name: string) =>
+    [...received.get(name)!].every(([producer, answers]) =>
+      [...(received.get(producer) ?? [])].some(([other, messages]) => other !== name || messages > answers)
+    );
+  return new Set([...received.keys()].filter(isClient));
+}
+
+/**
  * Replaces the relations from the producers to the brokers with the messages of the producer spans. Another relation to the
  * same name stays, for example from a consumer that asks the broker for messages.
  */
@@ -169,26 +189,29 @@ export function withProducers(tables: Tables, p: Producers, groupBy: string[], s
           ]
         : [];
     });
-  const relations = toRelations(sent);
-  if (!relations.length) {
+  const all = toRelations(sent);
+  if (!all.length) {
     return tables;
   }
+  const clients = clientsOfBrokers(all);
+  const isMessage = (row: Row) => !clients.has(text(row.server));
+  const relations = all.filter(isMessage);
   const pair = (row: Row) => JSON.stringify([...sideOf(row, 'client'), text(row.server)]);
-  const pairs = new Set(relations.map(pair));
+  const [pairs, answers] = [relations, all.filter((row) => !isMessage(row))].map((rows) => new Set(rows.map(pair)));
   const brokers = new Set(relations.map((row) => text(row.server)));
   const databases = tables.total.filter((row) => row.connection_type === 'database');
   const databasePairs = new Set(databases.map(pair));
   const databaseNames = new Set(databases.map((row) => text(row.server)));
-  const isBroker = (row: Row) =>
-    brokers.has(text(row.server)) &&
+  const withoutSpans = (row: Row) =>
     sideOf(row, 'server')
       .slice(1)
       .every((value) => !value) &&
     ['virtual_node', 'messaging_system'].includes(text(row.connection_type)) &&
     !databasePairs.has(pair(row));
+  const isBroker = (row: Row) => brokers.has(text(row.server)) && withoutSpans(row);
   const others = (rows: Row[]) =>
     rows
-      .filter((row) => !isBroker(row) || !pairs.has(pair(row)))
+      .filter((row) => !withoutSpans(row) || !(pairs.has(pair(row)) || answers.has(pair(row))))
       .map((row) => (isBroker(row) ? { ...row, connection_type: 'messaging_system' } : row));
   return {
     total: [...others(tables.total), ...relations],

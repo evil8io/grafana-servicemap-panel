@@ -315,15 +315,13 @@ export function useServiceMap(
           window ? loadTables(source, range, groupBy, matchers, window, metadata) : complete,
           complete,
         ]);
-        const hosts = await loadHosts(source, range, tables.total, groupBy);
+        const hosts = await loadHosts(source, range, [...new Set([...all.tables.total, ...tables.total])], groupBy);
         const graph = buildServiceGraph(tables, groupBy, hosts, all.tables.total);
         const { spans, spanNames } = loaded;
         const exprs = spans && requestQueries(graph, spans, spanNames, window ?? { range: `${seconds}s` });
         const rows = exprs && (await query(source, range, exprs).catch(() => undefined));
-        return {
-          graph: rows ? withRequests(graph, spanNames, toRows(rows.requests), toRows(rows.failedRequests)) : graph,
-          notice,
-        };
+        const requests = rows && ([toRows(rows.requests), toRows(rows.failedRequests)] as const);
+        return { graph: requests ? withRequests(graph, spanNames, ...requests) : graph, notice };
       };
       const before = async (period: Period) => {
         const window = { range: `${period.seconds}s`, offset: `${period.offset}s` };
@@ -381,7 +379,7 @@ export function useServiceMap(
       return {
         graph: old ? compareGraphs(graph, old, recent && last ? last : seconds) : graph,
         metadata,
-        scope: JSON.stringify([groupBy, filters]),
+        scope: JSON.stringify([groupBy, filters, filter]),
         comparedWith: old ? comparedWith : '',
         notices: [
           a.notice,

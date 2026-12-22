@@ -24,10 +24,10 @@ import { Source, toSeries } from '../data/api';
 import {
   Cause,
   graphQueries,
+  graphSelectors,
   FromSpans,
   fromSpans,
   Label,
-  serviceSelectors,
   useAttributes,
   useApp,
   useCauses,
@@ -48,7 +48,16 @@ import { TraceInfo } from '../model/exceptions';
 import { findings } from '../model/findings';
 import { Logos } from '../model/logos';
 import { SlowOperation, slowLimit } from '../model/slow';
-import { errorLevel, errorShare, levelOf, Limits, severity, slowLevel } from '../model/graph';
+import {
+  errorLevel,
+  errorShare,
+  levelOf,
+  Limits,
+  relationMeasuredByCaller,
+  measuredByCallers,
+  severity,
+  slowLevel,
+} from '../model/graph';
 import { ServiceEvent } from '../model/events';
 import { askAboutRelation, askAboutService, Facts } from '../model/explain';
 import { normal } from '../model/names';
@@ -338,7 +347,7 @@ function ServiceTraceLinks({
     return null;
   }
   const url = (errors: boolean) =>
-    drilldown && service.kind === 'service'
+    drilldown && !measuredByCallers(service)
       ? tracesDrilldownUrl(
           config.appSubUrl ?? '',
           traces.uid,
@@ -667,7 +676,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const { value: info } = useInfo(c.source, c.range, c.metadata, service);
   const { value: events } = useEvents(c.source, c.range, service, info);
   const { value: pods } = usePods(c.source, c.range, service, info);
-  const { matchers } = serviceSelectors(c.metadata.names, service);
+  const matchers = graphSelectors(c.metadata.names, service);
   const isSlow = slowLevel(service, c.limits) > 1;
   const errorSearch = useTraceSearch(c.range, c.ready, hasErrors(service, c.limits));
   const slowSearch = useTraceSearch(c.range, c.ready, isSlow);
@@ -677,7 +686,7 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
     errorSearch.on ? serviceExceptions(service, c.options.peerAttributes ?? [], c.attributes) : undefined
   );
   const logs = useLogs(c.logs, c.range, service);
-  const virtual = service.kind !== 'service' || service.rate === null;
+  const virtual = measuredByCallers(service) || service.rate === null;
   const spanSource = fromSpans(service);
   const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, { service, found: spanSource });
   const peers = c.options.peerAttributes ?? [];
@@ -845,11 +854,11 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
         )}
         <ServiceTraceLinks service={service} {...c} slow={isSlow ? slowUrl : undefined} />
         <LogLink logs={c.logs} range={c.range} found={logs} title="Logs" />
-        {service.kind !== 'service' &&
+        {measuredByCallers(service) &&
           [...callers]
             .sort((a, b) => levelOf(b, c.limits) - levelOf(a, c.limits) || (b.rate ?? 0) - (a.rate ?? 0))
             .map((x) => c.graph.services.get(x.source)!)
-            .filter((x) => x.kind === 'service')
+            .filter((x) => x.kind === 'service' && x !== service)
             .slice(0, MAX_CALLERS)
             .map((x) => <CallerLogs key={x.id} caller={x} logs={c.logs} range={c.range} />)}
         <CustomLinks target="service" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
@@ -994,11 +1003,12 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const exceptions = useExceptions(
     c.traces,
     errorSearch,
-    errorSearch.on ? relationExceptions(source, target, peers, c.attributes, proxy) : undefined
+    errorSearch.on ? relationExceptions(source, target, peers, c.attributes, call) : undefined
   );
   const logs = useLogs(c.logs, c.range, target);
+  const virtual = relationMeasuredByCaller(source, target, call);
   const spanSource = fromSpans(target, source);
-  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, target.kind !== 'service', {
+  const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, {
     caller: true,
     found: spanSource,
   });
@@ -1006,18 +1016,18 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const slow = useSlow(
     c.traces,
     slowSearch,
-    limit === undefined || !slowSearch.on ? undefined : slowRelation(source, target, limit, peers, c.attributes, proxy)
+    limit === undefined || !slowSearch.on ? undefined : slowRelation(source, target, limit, peers, c.attributes, call)
   );
   const compared = useDifferences(
     c.traces,
     slowSearch,
     limit === undefined || !slowSearch.on
       ? undefined
-      : compareRelation(source, target, limit, peers, c.attributes, proxy)
+      : compareRelation(source, target, limit, peers, c.attributes, call)
   );
   const slowUrl =
     c.traces && limit !== undefined
-      ? tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes, limit, proxy))
+      ? tracesUrl(c.traces, c.range, relationQuery(source, target, false, peers, c.attributes, limit, call))
       : undefined;
   const name = (x: Service) => (
     <button type="button" className={s.name} onClick={() => c.onSelect({ service: x.id })}>
@@ -1051,8 +1061,8 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
                   ...facts(
                     c,
                     matchers,
-                    target.kind !== 'service',
-                    relationQuery(source, target, true, peers, c.attributes, undefined, proxy),
+                    virtual,
+                    relationQuery(source, target, true, peers, c.attributes, undefined, call),
                     spanSource
                   ),
                   exceptions: c.options.assistant === 'on' ? exceptions.value : undefined,
@@ -1071,12 +1081,12 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
             all={tracesUrl(
               c.traces,
               c.range,
-              relationQuery(source, target, false, peers, c.attributes, undefined, proxy)
+              relationQuery(source, target, false, peers, c.attributes, undefined, call)
             )}
             errors={tracesUrl(
               c.traces,
               c.range,
-              relationQuery(source, target, true, peers, c.attributes, undefined, proxy)
+              relationQuery(source, target, true, peers, c.attributes, undefined, call)
             )}
             slow={slowLevel(call, c.limits) > 1 ? slowUrl : undefined}
           />
@@ -1084,7 +1094,13 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
         <LogLink logs={c.logs} range={c.range} found={logs} title={`Logs of ${target.name}`} />
         <CustomLinks target="relation" vars={vars} options={c.options} replaceVariables={c.replaceVariables} />
       </div>
-      <Values stats={call} limits={c.limits} callerP95={target.kind === 'service' ? call.callerP95 : undefined} />
+      <Values stats={call} limits={c.limits} callerP95={virtual ? undefined : call.callerP95} />
+      {call.onlyCaller && (
+        <div className={s.sub}>
+          {source.name} measured these values. {target.name} did not send a span for these calls. They possibly failed
+          before they reached {target.name}.
+        </div>
+      )}
       {logs?.errors !== undefined && (
         <div className={s.row}>
           <span className={s.sub}>Error logs of {target.name}</span>
@@ -1094,12 +1110,7 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
       {c.traces && (
         <>
           <TraceSection title="Errors" search={errorSearch}>
-            <Exceptions
-              {...c}
-              search={errorSearch}
-              service={target.kind === 'service' ? target : source}
-              found={exceptions}
-            />
+            <Exceptions {...c} search={errorSearch} service={virtual ? source : target} found={exceptions} />
           </TraceSection>
           <SlowOperations
             search={slowSearch}

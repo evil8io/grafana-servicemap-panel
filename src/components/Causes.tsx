@@ -2,7 +2,7 @@ import React from 'react';
 import { css } from '@emotion/css';
 import { dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
 import { Icon, useStyles2, useTheme2 } from '@grafana/ui';
-import { levelOf, Limits } from '../model/graph';
+import { errorLevel, levelOf, Limits, slowLevel } from '../model/graph';
 import { ServiceEvent } from '../model/events';
 import { Origin, ServiceGraph } from '../types';
 import { latencyText, shareText, slowerText } from './format';
@@ -40,12 +40,15 @@ export function Causes({ graph, origins, inFocus, events, limits, timeZone, onSe
           .get(service.id)
           ?.filter((e) => e.kind === 'version')
           .at(-1);
+        const factor = slowerText(service.change);
         const facts = [
-          kind === 'traffic'
-            ? 'receives no messages'
-            : kind === 'errors'
-              ? `${shareText(service)} errors`
-              : `${latencyText(service)}${slowerText(service.change) && `, ${slowerText(service.change)} slower`}`,
+          kind === 'traffic' ? 'receives no messages' : '',
+          kind === 'errors' || (kind === 'latency' && errorLevel(service, limits) > 1)
+            ? `${shareText(service)} errors`
+            : '',
+          kind === 'latency' || (kind === 'errors' && slowLevel(service, limits) > 1)
+            ? `${latencyText(service)}${factor && `, ${factor} slower`}`
+            : '',
           version && !old
             ? `${version.text.toLowerCase()} since ${dateTimeFormat(version.time, { format: 'HH:mm', timeZone })}`
             : '',

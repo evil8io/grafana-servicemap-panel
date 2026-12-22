@@ -2,7 +2,16 @@ import type { Series } from '../data/api';
 import { Marks, Service, ServiceGraph, Stats } from '../types';
 import { ServiceEvent } from './events';
 import { ContainerUse, podFindings } from './pods';
-import { comparedCallers, errorLevel, errorShare, levelOf, Limits, severity, slowLevel } from './graph';
+import {
+  comparedCallers,
+  errorLevel,
+  errorShare,
+  levelOf,
+  Limits,
+  measuredByCallers,
+  severity,
+  slowLevel,
+} from './graph';
 
 /** A value that is above the limit in this share of the time counts as above the limit. */
 const SUSTAINED = 0.8;
@@ -50,6 +59,26 @@ const last = (s: Series | undefined) => {
 const sum = <T>(list: T[], value: (x: T) => number) => list.reduce((total, x) => total + value(x), 0);
 const share = (s: Stats) => `${(errorShare(s) ?? 0).toFixed(1)} %`;
 
+const perSecond = (x: number) => (x < 0.01 ? '<0.01' : x.toFixed(x < 1 ? 2 : 1));
+const MAX_NAMES = 3;
+
+/**
+ * A callee can answer with an error and be healthy, for example with HTTP 409. The service then reports an error, but the
+ * cause is not in the code of the service.
+ */
+function errorsOfCallees(service: Service, graph: ServiceGraph): string | undefined {
+  const failing = graph.calls
+    .filter((c) => c.source === service.id && c.target !== service.id && c.failed > 0)
+    .sort((a, b) => b.failed - a.failed);
+  const failed = sum(failing, (c) => c.failed);
+  if (!failing.length || !service.failed || failed < service.failed / 2) {
+    return undefined;
+  }
+  const names = failing.slice(0, MAX_NAMES).map((c) => graph.services.get(c.target)!.name);
+  const list = names.length > 2 ? `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}` : names.join(' and ');
+  return `The calls to ${list} also fail, ${perSecond(failed)} per second. This can explain most of the ${perSecond(service.failed)} errors per second here.`;
+}
+
 /** What the panel found out about the problem of a service, in sentences. A service can be slow and fail at the same time. */
 export function findings(
   service: Service,
@@ -76,9 +105,9 @@ export function findings(
   const lines: string[] = [];
   // The comparison of the callers is also useful for errors that were there before.
   const errors = severity(service, limits) > 1;
-  if (service.kind !== 'service' && (slow || errors)) {
+  if (measuredByCallers(service) && (slow || errors)) {
     const callers = comparedCallers(service, graph, limits, { errors, slow });
-    lines.push(`${service.name} does not send traces, so its callers measured these values.`);
+    lines.push(`The callers of ${service.name} measured these values, not ${service.name} itself.`);
     const bad = callers.filter((x) => x.affected).map((x) => x.service.name);
     if (callers.length > 1 && bad.length === callers.length) {
       lines.push(`All ${callers.length} callers see the problem, which points to ${service.name}.`);
@@ -100,7 +129,8 @@ export function findings(
     );
   } else if (marks?.origin) {
     const what = marks.origin.kind === 'errors' ? 'errors likely start' : 'slowdown likely starts';
-    lines.push(`The ${what} here, not in a service it calls.`);
+    const elsewhere = marks.origin.kind === 'errors' ? errorsOfCallees(service, graph) : undefined;
+    lines.push(elsewhere ?? `The ${what} here, not in a service it calls.`);
   }
   const calls = graph.calls.filter((c) => c.target === service.id && c.rate);
   const seen = calls.length
