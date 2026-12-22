@@ -19,6 +19,16 @@ You can change the limits in the panel options. The question mark on the map ope
 
 Logos show the programming language of a service, the type of a database, or the cloud provider of a cluster. They need `telemetry.sdk.language` and `cloud.provider` in `target_info`, and `db.system.name` in the span metrics. You can turn them off in the panel options.
 
+## Positions
+
+Calls go from left to right, or from top to bottom. You can change the direction under "View".
+
+- Databases and external hosts are in the last column. A database in the open group of its namespace stays in this group.
+- An entry point, for example a gateway, is in the first column. The metrics do not show which service is an entry point. So the panel uses a rule: clients without traces call the service, it calls at least three services or groups, and it calls at least twice as many as call it. If two such services call each other, only the one that calls more services is in the first column.
+- A group with one service does not have a box. The card shows the name of the group below the name of the service.
+- If all groups are in one outer group, for example one cluster, the map does not draw a box for it. The side panel shows its name. On a very large map, this group starts closed. Then it has a box, so that you can close it again.
+- Services and groups without a line to another card are below the map, under "No relations on the map". A service in an open group stays in its group if another service of the group has a line.
+
 ## Now, average, and before
 
 Cards show the last 5 minutes of the time range. Tooltips and the side panel also show the average of the complete time range and the earlier period. Choose "Average" under "View" to look back at an incident that is over. In a time range of more than an hour, the average is from the last hour.

@@ -215,7 +215,12 @@ export interface CardData extends Stats {
   id: string;
   title: string;
   subtitle: string;
+  /** The groups of the card that do not have a box around it, for example "prod-eu / shop". */
+  place: string;
   kind: Kind | 'group';
+  /** The kind of all services in a closed group. It is "service" for a group with more than one kind. */
+  groupKind?: Kind;
+  /** The group with a box around the card, or an empty text. */
   parent: string;
   out: number;
   size: number;
@@ -245,7 +250,15 @@ export interface EdgeData extends Stats {
 export interface VisibleGraph {
   cards: Map<string, CardData>;
   edges: EdgeData[];
+  /** The groups with a box, with their number of services. */
   open: Map<string, number>;
+  /** The outer group that contains all inner groups. It does not have a box. */
+  onlyOuter?: string;
+  /** The cards and the open groups without a line. They are in a grid below the map. */
+  loose: string[];
+  /** The cards in the first and the last column. */
+  first: string[];
+  last: string[];
 }
 
 export interface Box {

@@ -15,13 +15,14 @@ import {
   useViewportStore,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { LayoutEngine, layoutKey } from '../layout';
-import { Limits } from '../model/graph';
+import { LayoutEngine, layoutKey, LOOSE } from '../layout';
+import { Limits, shownAs } from '../model/graph';
 import { Logos } from '../model/logos';
 import { matches } from '../model/scope';
 import { Direction, EdgeData, Layout, Selection, ServiceGraph, VisibleGraph } from '../types';
 import { Card, CardProps, Line, LineProps, Plane, PlaneProps, PlaneTitle } from './Elements';
 import { Legend } from './Legend';
+import { LooseTitle } from './LooseTitle';
 import { problemColor } from './theme';
 import { Hover, Tip } from './Tip';
 
@@ -34,7 +35,7 @@ const HANDLES: Node['handles'] = [
   { type: 'target', position: Position.Left, x: 0, y: 0 },
   { type: 'source', position: Position.Right, x: 0, y: 0 },
 ];
-const nodeTypes = { card: Card, plane: Plane, title: PlaneTitle };
+const nodeTypes = { card: Card, plane: Plane, title: PlaneTitle, loose: LooseTitle };
 const edgeTypes = { line: Line };
 // Below this zoom, also the large names of the cards are too small to read. The overview map shows the other cards.
 const MIN_FIT_ZOOM = 0.4;
@@ -199,7 +200,8 @@ export function MapView(props: Props) {
   );
   const show = useCallback(
     (l: Layout, v: VisibleGraph, id?: string) => {
-      if (id && v.open.has(id)) {
+      // A closed group stays in the complete map. An open group or its only service is large enough to read.
+      if (id && v.cards.get(id)?.kind !== 'group') {
         fitGroup(l, id);
         return;
       }
@@ -209,11 +211,14 @@ export function MapView(props: Props) {
     [fit, fitGroup]
   );
 
+  const selectedId = selected && 'service' in selected ? selected.service : undefined;
   useEffect(() => {
+    // The only outer group does not have a box. Then the map shows the service that the user selected.
+    const target = anchor && (shownAs(graph, visible, anchor) ?? (selectedId && visible.cards.get(selectedId)?.id));
     if (last.current?.layout.key === layoutKey(visible, direction)) {
       if (last.current.fitKey !== fitKey) {
         last.current.fitKey = fitKey;
-        show(last.current.layout, visible, anchor);
+        show(last.current.layout, visible, target);
       }
       setPlaced({ layout: last.current.layout, visible, graph });
       return;
@@ -227,7 +232,7 @@ export function MapView(props: Props) {
           setPlaced({ layout, visible, graph });
           onError('');
           if (move) {
-            show(layout, visible, anchor);
+            show(layout, visible, target);
           }
         }
       },
@@ -236,7 +241,7 @@ export function MapView(props: Props) {
     return () => {
       current = false;
     };
-    // The anchor belongs to the fitKey.
+    // The anchor and the selection belong to the fitKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graph, visible, direction, fitKey, show, onError]);
 
@@ -274,7 +279,6 @@ export function MapView(props: Props) {
     [flow]
   );
   // A service in a closed group is in the card of the group.
-  const selectedId = selected && 'service' in selected ? selected.service : undefined;
   const selectedCard =
     selectedId && placed ? [...placed.visible.cards.values()].find((c) => c.ids.includes(selectedId))?.id : undefined;
   useEffect(() => {
@@ -355,7 +359,8 @@ export function MapView(props: Props) {
         const data: PlaneProps = {
           id,
           title: g.title,
-          parent: g.parent ? placed.graph.groups.get(g.parent)?.title : undefined,
+          parent:
+            g.parent && g.parent !== placed.visible.onlyOuter ? placed.graph.groups.get(g.parent)?.title : undefined,
           logo: logos.get(id),
           label: g.label,
           size: count,
@@ -388,7 +393,10 @@ export function MapView(props: Props) {
         };
         return { ...common(card.id), type: 'card', data, zIndex: 10, handles: HANDLES };
       });
-    return [...planes, ...cards];
+    const title: Node[] = boxes.has(LOOSE)
+      ? [{ ...common(LOOSE), type: 'loose', data: {}, style: { pointerEvents: 'none' } }]
+      : [];
+    return [...planes, ...title, ...cards];
   }, [placed, hoveredCard, hits, searchOnly, selectedCard, focused, logos, causeLabels, limits, onToggle]);
 
   const edges = useMemo<Edge[]>(() => {
