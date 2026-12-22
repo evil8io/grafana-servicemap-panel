@@ -2,6 +2,7 @@ import { Call, Filter, Focus, FocusDirection, Group, Marks, Origin, Service, Ser
 import { hasProblem, Limits, members, samePath, titlesOf } from './graph';
 import { isAddress } from './hosts';
 import { jobOf } from './links';
+import { anySpan, anySpanInGroup, Attributes, callsToHosts } from './traceql';
 
 function keep(graph: ServiceGraph, calls: Call[], always: string[] = []): ServiceGraph {
   const ids = new Set([...always, ...calls.flatMap((c) => [c.source, c.target])]);
@@ -44,7 +45,11 @@ export interface FocusTarget {
 
 export function focusTarget(graph: ServiceGraph, focus: Focus): FocusTarget {
   if (focus.group) {
-    const group = [...graph.groups.values()].find((g) => samePath(titlesOf(graph, g.id), focus.group!));
+    const group = [...graph.groups.values()].find(
+      (g) =>
+        samePath(titlesOf(graph, g.id), focus.group!) &&
+        (focus.groupLabel === undefined || g.label === focus.groupLabel)
+    );
     return { ids: group ? members(graph, group.id) : [], group };
   }
   // The same service can run in more than one cluster.
@@ -62,7 +67,9 @@ export interface FocusChoice {
   /** The label of the groups. It is undefined for a service. */
   groupLabel?: string;
 }
-const choiceOf = (part: Pick<Focus, 'id' | 'group' | 'namespace'>) => JSON.stringify(part);
+const choiceOf = (part: Pick<Focus, 'id' | 'group' | 'groupLabel' | 'namespace'>) => JSON.stringify(part);
+const choiceOfGroup = (graph: ServiceGraph, id: string) =>
+  choiceOf({ group: titlesOf(graph, id), groupLabel: graph.groups.get(id)!.label });
 
 const namespaceGroup = (graph: ServiceGraph, s: Service) =>
   s.path.find((id) => graph.groups.get(id)!.label === 'service_namespace');
@@ -71,7 +78,7 @@ const namespaceGroup = (graph: ServiceGraph, s: Service) =>
 export function choiceOfTarget(graph: ServiceGraph, focus: Focus, { center, group }: FocusTarget) {
   const own = group?.id ?? (center && focus.namespace ? namespaceGroup(graph, center) : undefined);
   if (own) {
-    return choiceOf({ group: titlesOf(graph, own) });
+    return choiceOfGroup(graph, own);
   }
   return center && choiceOf({ id: center.id, ...(focus.namespace ? { namespace: true } : {}) });
 }
@@ -85,9 +92,8 @@ export function focusChoices(graph: ServiceGraph, center?: Service): FocusChoice
   const services = [...graph.services.values()];
   const groups = [...graph.groups.values()]
     .filter((g) => g.label && members(graph, g.id).length)
-    .sort((a, b) => a.depth - b.depth)
     .map((g) => ({
-      value: choiceOf({ group: titlesOf(graph, g.id) }),
+      value: choiceOfGroup(graph, g.id),
       label: g.title,
       description: titlesOf(graph, g.id).slice(0, -1).join(' / '),
       groupLabel: g.label,
@@ -110,7 +116,10 @@ export function focusChoices(graph: ServiceGraph, center?: Service): FocusChoice
     description: titles(s).join(' / '),
   }));
   const all: FocusChoice[] = [...groups, ...namespaces.values()];
-  const labels = [...new Set(all.map((c) => c.groupLabel))];
+  // A host without the outer labels has its namespace as the outer group, so the deepest group shows the order of a label.
+  const depth = (label?: string) =>
+    Math.max(...[...graph.groups.values()].filter((g) => g.label === label).map((g) => g.depth), 0);
+  const labels = [...new Set(all.map((c) => c.groupLabel))].sort((a, b) => depth(a) - depth(b));
   const sorted = (list: FocusChoice[]) =>
     list.sort((a, b) => a.label.localeCompare(b.label) || (a.description ?? '').localeCompare(b.description ?? ''));
   return [...labels.flatMap((label) => sorted(all.filter((c) => c.groupLabel === label))), ...sorted(own)];
@@ -120,6 +129,31 @@ export function focusChoices(graph: ServiceGraph, center?: Service): FocusChoice
 export function labelsOf(graph: ServiceGraph, group: Group): Record<string, string> {
   const outer = group.parent ? labelsOf(graph, graph.groups.get(group.parent)!) : {};
   return { ...outer, [group.label]: group.title };
+}
+
+/** The searches for the traces of the services in the focus. */
+export function searchesOf(
+  graph: ServiceGraph,
+  focus: Focus,
+  { ids, center, group }: FocusTarget,
+  peerAttributes: string[],
+  attributes: Attributes
+): string[] {
+  const services = ids.map((id) => graph.services.get(id)!);
+  if (group || focus.namespace) {
+    const own = group
+      ? anySpanInGroup(labelsOf(graph, group), attributes)
+      : center
+        ? anySpan(center, true, peerAttributes, attributes)
+        : [];
+    return own.length ? [...own, ...callsToHosts(services, peerAttributes)] : [];
+  }
+  if (!center) {
+    return [];
+  }
+  // Without the labels of the groups, one search finds the service in all its clusters.
+  const everywhere = { ...center, identities: center.identities.map((i) => ({ ...i, labels: {} })) };
+  return anySpan(services.length > 1 ? everywhere : center, false, peerAttributes, attributes);
 }
 
 /** The services with their callers and their callers, and their callees and their callees. 0 steps do not have a limit. */

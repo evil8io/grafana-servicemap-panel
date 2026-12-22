@@ -72,7 +72,7 @@ import { Graph } from './Graph';
 import { Logo } from './Logo';
 import { SlowOperations, TimeShares } from './SlowCalls';
 import { TraceLogs } from './TraceLogs';
-import { TraceResult, TraceSearch, TraceSection, useTraceSearch } from './TraceSearch';
+import { TraceResult, TraceSearch, TraceSection, useKept, useTraceSearch } from './TraceSearch';
 import { eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
 
 const NO_ATTRIBUTES: Attributes = new Map();
@@ -491,7 +491,7 @@ function Exceptions({
   const { value } = found;
   const shown = all ? (value ?? []) : (value ?? []).slice(0, 5);
   return (
-    <TraceResult title="Errors in the latest traces" none="No errors found" search={search} found={found}>
+    <TraceResult title="Errors in the latest traces" none="No error messages found" search={search} found={found}>
       {shown.map((x) => (
         <details key={`${x.type} ${x.message}`} className={s.exception}>
           <summary>
@@ -665,19 +665,19 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   const slowSearch = useTraceSearch(c.range, c.ready, isSlow);
   const exceptions = useExceptions(
     c.traces,
-    errorSearch.range,
-    errorSearch.on ? serviceExceptions(service, c.options.peerAttributes ?? [], c.attributes) : ''
+    errorSearch,
+    errorSearch.on ? serviceExceptions(service, c.options.peerAttributes ?? [], c.attributes) : undefined
   );
   const logs = useLogs(c.logs, c.range, service);
   const virtual = service.kind !== 'service' || service.rate === null;
   const spanSource = fromSpans(service);
   const graphs = useGraphs(c.source, c.range, c.metadata, matchers, virtual, { service, found: spanSource });
   const peers = c.options.peerAttributes ?? [];
-  const limit = service.rate === null ? undefined : slowLimit(service, c.limits);
+  const limit = useKept(service.rate === null ? undefined : slowLimit(service, c.limits), slowSearch);
   const slow = useSlow(
     c.traces,
-    slowSearch.range,
-    limit === undefined || !slowSearch.on ? '' : slowCalls(service, limit, peers, c.attributes)
+    slowSearch,
+    limit === undefined || !slowSearch.on ? undefined : slowCalls(service, limit, peers, c.attributes)
   );
   const slowUrl =
     c.traces && limit !== undefined && service.kind !== 'client'
@@ -974,8 +974,8 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
   const slowSearch = useTraceSearch(c.range, c.ready, slowLevel(call, c.limits) > 1);
   const exceptions = useExceptions(
     c.traces,
-    errorSearch.range,
-    errorSearch.on ? relationExceptions(source, target, peers, c.attributes, proxy) : ''
+    errorSearch,
+    errorSearch.on ? relationExceptions(source, target, peers, c.attributes, proxy) : undefined
   );
   const logs = useLogs(c.logs, c.range, target);
   const spanSource = fromSpans(target, source);
@@ -983,11 +983,11 @@ function RelationDetails({ call, ...c }: Common & { call: Call }) {
     caller: true,
     found: spanSource,
   });
-  const limit = slowLimit(call, c.limits);
+  const limit = useKept(slowLimit(call, c.limits), slowSearch);
   const slow = useSlow(
     c.traces,
-    slowSearch.range,
-    limit === undefined || !slowSearch.on ? '' : slowRelation(source, target, limit, peers, c.attributes, proxy)
+    slowSearch,
+    limit === undefined || !slowSearch.on ? undefined : slowRelation(source, target, limit, peers, c.attributes, proxy)
   );
   const slowUrl =
     c.traces && limit !== undefined

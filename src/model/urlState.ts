@@ -92,7 +92,7 @@ export function fromParam(param: unknown, defaults: View): View {
         ? { id: raw.focus.id }
         : isText(raw.focus.job)
           ? { job: raw.focus.job }
-          : { group: raw.focus.group }),
+          : { group: raw.focus.group, ...(isText(raw.focus.groupLabel) ? { groupLabel: raw.focus.groupLabel } : {}) }),
       steps: Number.isInteger(steps) && steps >= 0 && steps <= 5 ? steps : 0,
       ...(['callers', 'callees'].includes(raw.focus.direction) ? { direction: raw.focus.direction } : {}),
       ...(raw.focus.namespace === true ? { namespace: true } : {}),

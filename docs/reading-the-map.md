@@ -58,7 +58,7 @@ For a slow service, the side panel shows:
 - "Where the time goes": how long the service waits for each service it calls, and how much time it needs itself. If it calls several services at the same time, the total can be more than 100 %
 - "Slowest operations": the slow calls in the latest 100 traces, with their query or route, and how many of them failed
 
-"Errors" and "Slowest operations" are open for a service with that problem, and closed for a healthy service. Open one to start its search. The search reads the last 15 minutes, and a button extends it to the complete time range.
+"Errors" and "Slowest operations" are open for a service with that problem, and closed for a healthy service. Open one to start its search. Callers without spans do not have these sections. The search reads the last 15 minutes, and a button extends it to the complete time range.
 
 Databases, message brokers, and external systems usually do not send traces. Their values come from the services that call them. If such a system is slow, the side panel compares its callers: if all of them see the problem, the system itself is the likely cause. If only one does, look at that caller and the network between them. The panel also links to the logs of the callers.
 

@@ -3,7 +3,7 @@ import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Button, Icon, LinkButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { Source } from '../data/api';
-import { TimeShare } from '../data/useDetails';
+import { Found, TimeShare } from '../data/useDetails';
 import { TraceInfo } from '../model/exceptions';
 import { SlowOperation } from '../model/slow';
 import { timeText } from './format';
@@ -24,7 +24,7 @@ export function SlowOperations({
   allUrl,
 }: {
   search: TraceSearch;
-  found: { value?: SlowOperation[]; error?: string };
+  found: Found<SlowOperation>;
   logs?: Source;
   range: TimeRange;
   /** Seconds. It is undefined without a latency. */

@@ -83,6 +83,8 @@ export interface Focus {
   job?: string;
   /** The titles of a group, from the outer group to the inner group. The focus is on all services in the group. */
   group?: string[];
+  /** The label of the inner group in the path. Two groups can have the same titles and another label. */
+  groupLabel?: string;
   /** The focus is on all services in the namespace of the service. */
   namespace?: boolean;
   steps: number;

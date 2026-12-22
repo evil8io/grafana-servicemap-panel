@@ -301,32 +301,45 @@ export function useEvents(source: Source, range: TimeRange, service: Service, in
 const NO_ATTRIBUTES: Attributes = new Map();
 /** The value is undefined while Tempo did not answer, so that a search does not start with the wrong attributes. */
 export function useAttributes(traces?: Source): Attributes | undefined {
-  const { value, error } = useAsync(JSON.stringify(traces ?? null), async () =>
-    attributesOf(traces ? await resourceTags(traces) : [])
-  );
-  return error ? NO_ATTRIBUTES : value;
+  const key = JSON.stringify(traces ?? null);
+  const { key: done, value, error } = useAsync(key, async () => attributesOf(traces ? await resourceTags(traces) : []));
+  return done !== key ? undefined : error ? NO_ATTRIBUTES : value;
 }
 
-/** The value is undefined while a new search runs. After a refresh, the previous value stays until the search is done. */
+export interface Found<T> {
+  /** The value is undefined while a new search runs. After a refresh, the previous value stays until the search is done. */
+  value?: T[];
+  error?: string;
+  /** The panel cannot make a query, for example for a database without peer attributes. */
+  impossible?: boolean;
+}
+
+/** The query is undefined when the search does not start yet, and empty when the search is not possible. */
 function useSearch<T>(
   name: string,
   traces: Source | undefined,
-  range: TimeRange,
-  traceql: string,
+  { range, id }: { range: TimeRange; id: string },
+  traceql: string | undefined,
   group: (result: TraceSearch) => T[]
-) {
-  const [from, to] = [range.from.valueOf(), range.to.valueOf()];
-  // A refresh moves a relative time range, but does not change its length.
-  const search = JSON.stringify([traces, traceql, to - from]);
-  const { value, error } = useAsync(JSON.stringify([name, search, from, to]), async () => ({
-    search,
-    list: traces && traceql ? group(await searchTraces(traces, range, traceql)) : [],
-  }));
-  return { value: value?.search === search ? value.list : undefined, error };
+): Found<T> {
+  const search = JSON.stringify([traces, traceql, id]);
+  const key = JSON.stringify([name, search, range.from.valueOf(), range.to.valueOf()]);
+  const { value } = useAsync<{ search: string } & Found<T>>(key, async () => {
+    if (!traces || !traceql) {
+      return { search };
+    }
+    // The error belongs to one search, so a new search does not show it.
+    return searchTraces(traces, range, traceql).then(
+      (result) => ({ search, value: group(result) }),
+      (e) => ({ search, error: errorText(e) })
+    );
+  });
+  return traceql === '' ? { impossible: true } : value?.search === search ? value : {};
 }
 
-export const useExceptions = (traces: Source | undefined, range: TimeRange, traceql: string) =>
-  useSearch<Exception>('exceptions', traces, range, traceql, groupExceptions);
+type SearchPeriod = Parameters<typeof useSearch>[2];
+export const useExceptions = (traces: Source | undefined, period: SearchPeriod, traceql?: string) =>
+  useSearch<Exception>('exceptions', traces, period, traceql, groupExceptions);
 
 /** The latest trace that a search finds. */
 export function useLatest(traces: Source, range: TimeRange, traceql: string) {
@@ -334,8 +347,8 @@ export function useLatest(traces: Source, range: TimeRange, traceql: string) {
   return useAsync(key, async () => ({ trace: latestOf(await searchTraces(traces, range, traceql, 20, 1)) }));
 }
 
-export const useSlow = (traces: Source | undefined, range: TimeRange, traceql: string) =>
-  useSearch<SlowOperation>('slow', traces, range, traceql, groupSlow);
+export const useSlow = (traces: Source | undefined, period: SearchPeriod, traceql?: string) =>
+  useSearch<SlowOperation>('slow', traces, period, traceql, groupSlow);
 
 export interface TimeShare {
   id: string;
@@ -525,8 +538,9 @@ export function useSameTraces(
   /** The time of the last messages, for a consumer that stopped. It does not have newer traces. */
   stopped?: number
 ) {
-  const attributes = useAttributes(searches ? traces : undefined);
-  const queries = searches && attributes ? searches(attributes) : [];
+  const on = traces && searches;
+  const attributes = useAttributes(on ? traces : undefined);
+  const queries = on && attributes ? searches(attributes) : [];
   const q = [...queries, stopped ?? ''].join();
   const key = JSON.stringify([traces, q, range.from.valueOf(), range.to.valueOf()]);
   const { key: done, value } = useAsync(key, async () => {
@@ -546,5 +560,6 @@ export function useSameTraces(
   });
   // After a refresh, the services of the previous search stay until the new search is done.
   const found = value?.q === q ? value : undefined;
-  return { searching: queries.length > 0 && done !== key && !found, names: found?.names, hosts: found?.hosts };
+  const searching = on ? !attributes || (queries.length > 0 && done !== key && !found) : false;
+  return { searching, names: found?.names, hosts: found?.hosts };
 }

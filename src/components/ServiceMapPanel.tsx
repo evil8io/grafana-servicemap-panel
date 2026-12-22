@@ -29,14 +29,13 @@ import {
   focusTarget,
   foldClients,
   inTraces,
-  labelsOf,
   marksOf,
   matches,
   onlyProblems,
   onlySearch,
+  searchesOf,
   searchNames,
 } from '../model/scope';
-import { anySpan, anySpanInGroup, Attributes } from '../model/traceql';
 import { defaultView, fromParam, toParam } from '../model/urlState';
 import { EdgeData, Focus, ServiceMapOptions, View } from '../types';
 import { Causes } from './Causes';
@@ -177,17 +176,14 @@ function ServiceMap({
   const lastMessages = graph?.calls
     .filter((c) => c.stopped && c.target === center?.id)
     .flatMap((c) => c.usual?.last ?? []);
-  const group = target?.group;
-  const searches =
-    loaded && group
-      ? (attributes: Attributes) => anySpanInGroup(labelsOf(loaded, group), attributes)
-      : center &&
-        ((attributes: Attributes) => anySpan(center, !!focus?.namespace, options.peerAttributes ?? [], attributes));
+  const peers = options.peerAttributes ?? [];
   const { searching, names, hosts } = useSameTraces(
     traces,
     timeRange,
-    options.peerAttributes ?? [],
-    focus && focus.steps !== 1 && !focus.mixed ? searches : undefined,
+    peers,
+    loaded && focus && target && focus.steps !== 1 && !focus.mixed
+      ? (attributes) => searchesOf(loaded, focus, target, peers, attributes)
+      : undefined,
     lastMessages?.length ? Math.max(...lastMessages) : undefined
   );
   const focused = useMemo(() => (graph && focus ? focusTarget(graph, focus).ids : []), [graph, focus]);
@@ -275,7 +271,8 @@ function ServiceMap({
     setView({
       groups,
       selected: { service: id },
-      ...(scoped?.services.has(id) ? {} : { focus: undefined, searchOnly: false }),
+      ...(near.graph?.services.has(id) ? {} : { focus: undefined }),
+      ...(scoped?.services.has(id) ? {} : { searchOnly: false }),
     });
   };
   const openProblems = () => {
@@ -358,6 +355,7 @@ function ServiceMap({
       <div ref={top}>
         <Toolbar
           compact={compact}
+          height={height}
           source={source}
           range={timeRange}
           view={view}
@@ -401,6 +399,7 @@ function ServiceMap({
           <Causes
             graph={graph}
             origins={origins}
+            inFocus={!!inFocus}
             events={events}
             limits={limits}
             timeZone={timeZone}

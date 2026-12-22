@@ -122,6 +122,19 @@ export function anySpanInGroup(labels: Record<string, string>, attributes: Attri
     : [];
 }
 
+/** With more hosts, the query is too long. */
+const MAX_HOSTS = 10;
+
+/** The search for the calls to the services without spans, for example the databases of a namespace. */
+export function callsToHosts(services: Service[], peerAttributes: string[]): string[] {
+  const hosts = services
+    .filter((s) => s.kind !== 'service' && s.kind !== 'client')
+    .map((s) => peer(s, peerAttributes))
+    .filter(Boolean)
+    .slice(0, MAX_HOSTS);
+  return hosts.length ? [spans([CALLER, `(${hosts.join(' || ')})`])] : [];
+}
+
 /**
  * The hosts without spans in the traces that the search finds. It reads all traces, because the latest traces do not
  * contain a rare host.

@@ -29,9 +29,14 @@ const STEPS = [
   { value: 3, label: '3 steps' },
 ];
 
+/** The distance between the top of the button "View" and its menu. */
+const MENU_OFFSET = 36;
+
 interface Props {
   /** A small panel shows only the search. A button shows the other controls. */
   compact: boolean;
+  /** The height of the panel. */
+  height: number;
   source?: Source;
   range: TimeRange;
   view: View;
@@ -57,6 +62,7 @@ interface Props {
 
 export function Toolbar({
   compact,
+  height,
   source,
   range,
   view,
@@ -77,6 +83,7 @@ export function Toolbar({
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [menuTop, setMenuTop] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) {
@@ -336,7 +343,10 @@ export function Toolbar({
             aria-label="View"
             aria-expanded={menu}
             tooltip={compact ? 'View' : undefined}
-            onClick={() => setMenu(!menu)}
+            onClick={() => {
+              setMenuTop((menuRef.current?.offsetTop ?? 0) + MENU_OFFSET);
+              setMenu(!menu);
+            }}
           >
             {compact ? undefined : 'View'}
           </Button>
@@ -344,6 +354,7 @@ export function Toolbar({
             <div
               className={s.menu}
               role="dialog"
+              style={{ maxHeight: height - menuTop }}
               aria-label="View"
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
@@ -438,11 +449,12 @@ const styles = (theme: GrafanaTheme2) => ({
   menuParent: css({ position: 'relative' }),
   menu: css({
     position: 'absolute',
-    top: 36,
+    top: MENU_OFFSET,
     right: 0,
     zIndex: 25,
-    width: 420,
+    width: 440,
     maxWidth: '90vw',
+    overflow: 'auto',
     display: 'grid',
     gap: theme.spacing(1.5),
     padding: theme.spacing(2),
@@ -489,6 +501,7 @@ const styles = (theme: GrafanaTheme2) => ({
   form: css({ display: 'inline-flex', alignItems: 'center', gap: theme.spacing(0.5) }),
   chip: css({
     display: 'inline-flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing(0.5),
     minHeight: 32,

@@ -2,11 +2,14 @@ import React, { useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2, TimeRange } from '@grafana/data';
 import { Button, Icon, useStyles2 } from '@grafana/ui';
+import { Found } from '../data/useDetails';
 import { searchRange } from '../data/useServiceMap';
 
 export interface TraceSearch {
   /** The time range of the search. */
   range: TimeRange;
+  /** The time range that the user selected. A refresh does not change it. */
+  id: string;
   /** The search can run. */
   on: boolean;
   open: boolean;
@@ -23,7 +26,6 @@ export interface TraceSearch {
  */
 export function useTraceSearch(range: TimeRange, ready: boolean, problem: boolean): TraceSearch {
   const [found, setFound] = useState(problem);
-  const [asked, setAsked] = useState(false);
   const [choice, setChoice] = useState<boolean>();
   const [complete, setComplete] = useState(false);
   // The section stays open when the problem ends, because the user can be reading it.
@@ -35,15 +37,29 @@ export function useTraceSearch(range: TimeRange, ready: boolean, problem: boolea
   const all = complete || part === range;
   return {
     range: all ? range : part,
-    on: ready && (found || asked),
+    id: JSON.stringify([range.raw, all]),
+    on: ready && open,
     open,
-    onToggle: () => {
-      setChoice(!open);
-      setAsked(true);
-    },
+    onToggle: () => setChoice(!open),
     period: all ? 'this time range' : 'the last 15 minutes',
     onComplete: all ? undefined : () => setComplete(true),
   };
+}
+
+/**
+ * The value of the time when the section opened, or when the user selected another time range. A new value at each refresh
+ * would be a new search.
+ */
+export function useKept<T>(value: T, { id, open }: TraceSearch): T {
+  const key = JSON.stringify([id, open]);
+  const [kept, setKept] = useState({ key, value });
+  if (kept.key !== key || kept.value === undefined) {
+    if (value !== kept.value || kept.key !== key) {
+      setKept({ key, value });
+    }
+    return value;
+  }
+  return kept.value;
 }
 
 /** A section of the side panel that is always there. It is closed when the service does not have the problem. */
@@ -79,18 +95,21 @@ export function TraceResult({
   title,
   none,
   search,
-  found: { value, error },
+  found: { value, error, impossible },
   links,
   children,
 }: {
   title: string;
   none: string;
   search: TraceSearch;
-  found: { value?: unknown[]; error?: string };
+  found: Found<unknown>;
   links?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const s = useStyles2(styles);
+  if (impossible) {
+    return <div className={s.sub}>The panel cannot search the traces for these calls.</div>;
+  }
   return (
     <>
       <div className={s.sub}>
