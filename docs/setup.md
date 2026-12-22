@@ -138,15 +138,25 @@ Without `messaging.system`, a message broker shows only the messages that no con
 
 ## Versions, restarts, and alerts
 
-| Metric                                             | Used for                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------ |
-| `target_info` or `traces_target_info`              | New versions (`service.version`) and the labels of a service |
-| `kube_service_info`                                | The namespace of a host with a short name or an IP address   |
-| `kube_pod_container_status_restarts_total`         | Container restarts                                           |
-| `kube_pod_container_status_last_terminated_reason` | Out-of-memory restarts                                       |
-| `ALERTS`                                           | Firing alerts                                                |
+| Metric                                             | Used for                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `target_info` or `traces_target_info`              | New versions (`service.version`), browsers, mobile apps, and the labels of a service |
+| `kube_service_info`                                | The namespace of a host with a short name or an IP address                           |
+| `kube_pod_container_status_restarts_total`         | Container restarts                                                                   |
+| `kube_pod_container_status_last_terminated_reason` | Out-of-memory restarts                                                               |
+| `ALERTS`                                           | Firing alerts                                                                        |
 
 The metrics with `kube_` come from kube-state-metrics. To find the pods of a service, `target_info` needs `k8s.pod.name` and `k8s.namespace.name`.
+
+The panel shows a service without callers as a browser or a mobile app if `target_info` has one of these values:
+
+| Attribute                | Value                         | Shown as   |
+| ------------------------ | ----------------------------- | ---------- |
+| `os.name`                | `Android`, `iOS`, or `iPadOS` | Mobile app |
+| `telemetry.sdk.language` | `dart`                        | Mobile app |
+| `telemetry.sdk.language` | `webjs`                       | Browser    |
+
+The OpenTelemetry SDKs for browsers and Android set these values, and so does Grafana Faro for browsers and Flutter. For iOS, install the resource extension of the OpenTelemetry SDK for Swift.
 
 Prometheus and Mimir write `ALERTS` for their own alert rules. An alert belongs to a service if one of these labels has the name of the service:
 

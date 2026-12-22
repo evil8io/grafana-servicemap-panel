@@ -112,7 +112,7 @@ export function logosOf(graph: ServiceGraph, info: Row[], systems: Row[]): Logos
   info.forEach((row) =>
     findServices(jobs, row).forEach((s) => {
       const language = own(LANGUAGES, row.telemetry_sdk_language);
-      if (language) {
+      if (language && !s.device) {
         logos.set(s.id, language);
       }
       if (typeof row.cloud_provider === 'string' && row.cloud_provider) {

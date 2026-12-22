@@ -14,13 +14,13 @@ import { producerQueries, Producers, producersOf, withProducers } from '../model
 import { withUsualMessages } from '../model/consumers';
 import { candidates as hostCandidates, hostsOfJobs, hostsOfServices, KnownHosts } from '../model/hosts';
 import { focusTarget } from '../model/scope';
-import { byJob } from '../model/marks';
+import { byJob, withDevices, withoutCallers } from '../model/marks';
 import { label, Names, namesOf } from '../model/names';
 import { requestQueries, withRequests } from '../model/requests';
 import { both, latency, Latency, PREFIX, selectors, sideLabels, sumRate, Window } from '../model/promql';
 import { candidates, metricSelector } from '../model/spanMetrics';
 import { Compare, Focus, ServiceGraph, ServiceMapOptions, View } from '../types';
-import { jobSelector, loadVersions } from './useMarks';
+import { groupLabels, infoSelector, jobSelector, loadVersions } from './useMarks';
 import { cached } from './cache';
 import { errorText, labelNames, labelValues, query, Source, toRows, toSeries } from './api';
 
@@ -234,6 +234,28 @@ async function withStopped(
   return withUsualMessages(graph, consumers, groupBy, CONSUMER_STEP * 1000);
 }
 
+const DEVICE_FACTS = ['telemetry_sdk_language', 'os_name'];
+/** Without this result, a browser or a mobile app is a service in the group of its namespace. */
+async function markDevices(graph: ServiceGraph, source: Source, range: TimeRange): Promise<ServiceGraph> {
+  const jobs = withoutCallers(graph);
+  if (!jobs.size) {
+    return graph;
+  }
+  const load = async () => {
+    const selector = infoSelector(jobs);
+    const names = namesOf(await labelNames(source, range, selector));
+    const facts = DEVICE_FACTS.filter((l) => names.has(l)).map((l) => label(names, l));
+    if (!facts.length) {
+      return [];
+    }
+    const by = ['job', ...facts, ...groupLabels(jobs, names)].join(', ');
+    const last = `last_over_time(${selector}[${averageSeconds(range)}s])`;
+    return toRows((await query(source, range, { info: `count by (${by}) (${last})` })).info);
+  };
+  const info = await cached(['devices', source, [...jobs.keys()].sort()], range, load).catch(() => []);
+  return withDevices(graph, info);
+}
+
 interface Period {
   seconds: number;
   /** Seconds between the end of the period and the end of the time range. */
@@ -373,7 +395,11 @@ export function useServiceMap(
       const found = periods.filter((p) => p !== undefined);
       const old = found.length ? normalOf(found) : undefined;
       const graph = loadedGraph.calls.length
-        ? await withStopped(loadedGraph, source, range, matchers, groupBy, loaded.names)
+        ? await markDevices(
+            await withStopped(loadedGraph, source, range, matchers, groupBy, loaded.names),
+            source,
+            range
+          )
         : loadedGraph;
       const missing = compare !== 'off' && !noVersion && !old && graph.calls.length > 0;
       return {

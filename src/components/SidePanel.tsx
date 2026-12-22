@@ -8,6 +8,7 @@ import {
   ScopedVars,
   textUtil,
   TimeRange,
+  IconName,
 } from '@grafana/data';
 import { config } from '@grafana/runtime';
 import {
@@ -57,6 +58,7 @@ import {
   measuredByCallers,
   severity,
   slowLevel,
+  DEVICE_TEXT,
 } from '../model/graph';
 import { ServiceEvent } from '../model/events';
 import { askAboutRelation, askAboutService, Facts } from '../model/explain';
@@ -78,8 +80,19 @@ import {
   latest,
 } from '../model/traceql';
 import { exploreUrl, jobOf, logql, logsDrilldownUrl, PARSED, TRACES_APP, tracesDrilldownUrl } from '../model/links';
-import { Call, Change, EdgeData, Marks, Selection, Service, ServiceGraph, ServiceMapOptions, Stats } from '../types';
-import { ICONS } from './Elements';
+import {
+  Call,
+  CardData,
+  Change,
+  EdgeData,
+  Marks,
+  Selection,
+  Service,
+  ServiceGraph,
+  ServiceMapOptions,
+  Stats,
+} from '../types';
+import { iconOf } from './Elements';
 import { ExplainButton } from './ExplainButton';
 import { latencyText, rateText, shareText, slowerText, timeText } from './format';
 import { Graph } from './Graph';
@@ -93,13 +106,15 @@ import { eventColor, PROBLEM_ICON, problemColor, problemText } from './theme';
 
 const NO_ATTRIBUTES: Attributes = new Map();
 export const SIDE_WIDTH = 380;
-export const KIND_TEXT: Partial<Record<Service['kind'], string>> = {
+const KIND_TEXT: Partial<Record<CardData['kind'], string>> = {
   host: 'Service without spans',
   database: 'Database',
   broker: 'Message broker',
   external: 'External host',
   client: 'Callers without spans',
 };
+export const kindText = (x: Pick<CardData, 'kind' | 'device'>) =>
+  x.device ? DEVICE_TEXT[x.device] : KIND_TEXT[x.kind];
 
 interface Common {
   graph: ServiceGraph;
@@ -156,7 +171,7 @@ function Header({
   explain,
   onClose,
 }: {
-  icon?: Service['kind'];
+  icon?: IconName;
   logo?: string;
   title: React.ReactNode;
   sub: string;
@@ -168,7 +183,7 @@ function Header({
     <div className={s.header}>
       {icon && (
         <span className={s.logo}>
-          <Logo name={logo} icon={ICONS[icon]} size={20} />
+          <Logo name={logo} icon={icon} size={20} />
         </span>
       )}
       <div className={s.headerText}>
@@ -800,10 +815,10 @@ function ServiceDetails({ service, ...c }: Common & { service: Service }) {
   return (
     <>
       <Header
-        icon={service.kind}
+        icon={iconOf(service)}
         logo={c.logos.get(service.id)}
         title={service.name}
-        sub={[KIND_TEXT[service.kind], placeOf(c.graph, service)].filter(Boolean).join(', ')}
+        sub={[kindText(service), placeOf(c.graph, service)].filter(Boolean).join(', ')}
         explain={
           c.options.assistant !== 'off' && (
             <ExplainButton
@@ -955,7 +970,7 @@ function Relations({ title, calls, side, ...c }: Common & { title: string; calls
             <span className={s.logo} style={{ color: problemColor(theme, level) }}>
               <Logo
                 name={PROBLEM_ICON[level] ? undefined : c.logos.get(service.id)}
-                icon={PROBLEM_ICON[level] ?? ICONS[service.kind]}
+                icon={PROBLEM_ICON[level] ?? iconOf(service)}
                 size={13}
               />
             </span>
