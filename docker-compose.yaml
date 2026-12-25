@@ -6,7 +6,7 @@ services:
     build:
       args:
         # renovate: datasource=docker depName=grafana/grafana
-        grafana_version: ${GRAFANA_VERSION:-13.4.0}
+        grafana_version: ${GRAFANA_VERSION:-13.4.1}
     depends_on:
       - prometheus
       - tempo
