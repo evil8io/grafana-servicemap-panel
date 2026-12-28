@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.1](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.9.0...v0.9.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies to v13.4.1 ([#67](https://github.com/evil8io/grafana-servicemap-panel/issues/67)) ([6a4fa2d](https://github.com/evil8io/grafana-servicemap-panel/commit/6a4fa2de273170b9dc5061605cff1a0bfbf46cba))
+
+
+### Miscellaneous Chores
+
+* **deps:** lock file maintenance ([#53](https://github.com/evil8io/grafana-servicemap-panel/issues/53)) ([6f76456](https://github.com/evil8io/grafana-servicemap-panel/commit/6f76456e8ecf2b0bc3aaf7f8d75686412c6259ca))
+* **deps:** lock file maintenance ([#68](https://github.com/evil8io/grafana-servicemap-panel/issues/68)) ([82c3983](https://github.com/evil8io/grafana-servicemap-panel/commit/82c398382c27d16bf840b6c83eb3a5738377d0e8))
+* **deps:** update all non-major dependencies ([#55](https://github.com/evil8io/grafana-servicemap-panel/issues/55)) ([70b1636](https://github.com/evil8io/grafana-servicemap-panel/commit/70b16362a9e86b6c3311593d45c7998a63194330))
+* **deps:** update dependency prek to v0.6.2 ([#64](https://github.com/evil8io/grafana-servicemap-panel/issues/64)) ([e92dc6a](https://github.com/evil8io/grafana-servicemap-panel/commit/e92dc6af8fafdbfdd0019bb4eb193ad96eb98003))
+* **deps:** update grafana/grafana docker tag to v13.4.1 ([#65](https://github.com/evil8io/grafana-servicemap-panel/issues/65)) ([c8ab067](https://github.com/evil8io/grafana-servicemap-panel/commit/c8ab067c405f79c2721eb19ae1f907142749f0d8))
+* **deps:** update jdx/mise-action action to v5.7.0 ([#66](https://github.com/evil8io/grafana-servicemap-panel/issues/66)) ([3f5413b](https://github.com/evil8io/grafana-servicemap-panel/commit/3f5413b2858c61deea457142d9055de8c93a46aa))
+
 ## [0.9.0](https://github.com/evil8io/grafana-servicemap-panel/compare/v0.8.0...v0.9.0) (2026-12-22)
 
 
